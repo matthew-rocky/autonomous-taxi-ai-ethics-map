@@ -23,6 +23,19 @@ Instead of treating a destination as automatically safe, the system evaluates ne
 <img src="https://img.shields.io/badge/Design_Methods-Value_Map_%7C_Metaphor_Hacking_%7C_SFMA-orange?style=flat-square" />
 <img src="https://img.shields.io/badge/Backend-Optional-lightgrey?style=flat-square" />
 
+
+<br />
+<br />
+
+<a href="https://matthew-rocky.github.io/autonomous-taxi-ai-ethics-map/">
+  <img src="https://img.shields.io/badge/Live_Demo-Open_Project-2ea44f?style=for-the-badge&logo=github&logoColor=white" />
+</a>
+
+<br />
+<br />
+
+[🌐 View Live Demo](https://matthew-rocky.github.io/autonomous-taxi-ai-ethics-map/)
+
 </div>
 
 ---
@@ -60,6 +73,15 @@ The prototype turns that ethical question into an interactive map-based system. 
 This project is not a production ride-hailing system. It is a responsible AI design prototype that demonstrates how ethics, uncertainty, explainability, stakeholder impact, and governance can be translated into interface behavior.
 
 ---
+
+---
+
+## Live Demo
+
+You can try the deployed interactive prototype here:
+
+[🌐 Open the Live Demo](https://matthew-rocky.github.io/autonomous-taxi-ai-ethics-map/)
+
 
 ## Core Idea
 
