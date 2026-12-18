@@ -20,7 +20,7 @@ On a phone, drag the trip panel up to edit the trip or down to see more of the m
 
 ## Experiment with the evidence
 
-- **Edit the trip.** Choose a named Ottawa location, select a search result or place a pin on the map. You can also use your current location for pickup with browser permission.
+- **Edit the trip.** Click or tap the map, then choose **Set pickup** or **Set drop-off**. The map toolbar also lets you choose an endpoint first. Select an existing pin or a trip field to search for a place. You can also use your current location for pickup with browser permission.
 - **Change the map.** Hide report pins, place labels or uncertainty zones. These controls affect visibility only.
 - **Change the evidence.** Use **Report a concern** to add a simulated incident at the pickup, requested drop-off or a separate map pin. Open the confidence card to resolve or restore reports and see how the assessment changes.
 
@@ -72,7 +72,7 @@ The [deployment workflow](.github/workflows/deploy.yml) publishes the contents o
 ## Data, privacy and limitations
 
 - [Scenario reports](src/data/scenarios.ts) are fictional. Reports added during a session stay in the current tab. Exported briefs contain trip locations and evidence summaries, excluding free-form report notes.
-- The [central Ottawa map](src/data/ottawa/README.md) uses data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) under the [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/), via [OpenFreeMap](https://openfreemap.org/) and [OpenMapTiles](https://openmaptiles.org/). Wider views and close street detail use [CARTO](https://carto.com/attributions) tiles.
+- The [Ottawa–Gatineau map](src/data/ottawa/README.md) uses data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) under the [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/), via [OpenFreeMap](https://openfreemap.org/) and [OpenMapTiles](https://openmaptiles.org/). For street detail and views beyond local coverage, the browser requests visible [OpenStreetMap tiles](https://www.openstreetmap.org/).
 - [Saved driving and walking routes](src/data/ottawaRoutes.ts) use [OSRM](https://project-osrm.org/) and OpenStreetMap data. They reflect a snapshot of the street network. Travel times exclude live traffic and individual mobility needs.
 - Custom searches and trips can send search terms or coordinates to [Nominatim](https://nominatim.openstreetmap.org/), [OSRM](https://router.project-osrm.org/) and the [OpenStreetMap Germany walking router](https://routing.openstreetmap.de/). These services depend on network availability. When a pedestrian route is unavailable, the app labels the straight-line estimate.
 - The prototype illustrates a proposed operator review policy. It does not dispatch vehicles, verify incidents or conduct human reviews.

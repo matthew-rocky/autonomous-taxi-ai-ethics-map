@@ -162,6 +162,7 @@ export default function App() {
   const [direct, setDirect] = useState(false);
   const [choice, setChoice] = useState("safest");
   const [playing, setPlaying] = useState(false);
+  const [keepView, setKeepView] = useState<GeoPoint | null>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [sheet, setSheet] = useState<"peek" | "normal" | "full">("normal");
   const [retry, setRetry] = useState(0);
@@ -176,20 +177,33 @@ export default function App() {
   const dark = resolvedTheme === "dark";
   const from = usePointName(pickup);
   const requested = usePointName(dropoff);
-  const { analysis, reports } = useEvidence(cases[index], requested, additions, resolved);
+  // A slow reverse lookup should only change text. Keep the evidence and
+  // routing inputs keyed to the actual selections for the entire trip.
+  const { analysis: selected, reports } = useEvidence(cases[index], dropoff, additions, resolved);
+  const analysis = useMemo(
+    () =>
+      requested === dropoff
+        ? selected
+        : {
+            ...selected,
+            destination: { ...selected.destination, name: requested.label },
+            scenario: { ...selected.scenario, destination: requested.label },
+          },
+    [selected, requested, dropoff],
+  );
   const e = analysis.evaluation;
   const level = e.confidence.level;
-  const known = useMemo(() => findAlternative(analysis), [analysis]);
+  const known = useMemo(() => findAlternative(selected), [selected]);
   const same = gapMeters(from, requested) < 4;
   const shouldFind = !known && level !== "white" && !same;
   useEffect(() => {
     if (!shouldFind) return;
     const c = new AbortController();
     const finish = (point: RoutePoint | null) => {
-      if (!c.signal.aborted) setDynamic({ key: reports, from, point });
+      if (!c.signal.aborted) setDynamic({ key: reports, from: pickup, point });
     };
     const t = window.setTimeout(() => {
-      getSafePickupDropoffSuggestions(from, requested, reports, c.signal, "dropoff")
+      getSafePickupDropoffSuggestions(pickup, dropoff, reports, c.signal, "dropoff")
         .then((res) => finish(res.suggestions[0]?.point ?? null))
         .catch(() => finish(null));
     }, 350);
@@ -197,28 +211,32 @@ export default function App() {
       clearTimeout(t);
       c.abort();
     };
-  }, [shouldFind, from, requested, reports, retry]);
-  const found = dynamic?.key === reports && dynamic.from === from ? dynamic : undefined;
+  }, [shouldFind, pickup, dropoff, reports, retry]);
+  const found = dynamic?.key === reports && dynamic.from === pickup ? dynamic : undefined;
   const proposed = same ? null : (known ?? (shouldFind ? (found?.point ?? null) : null));
-  const original = useRoad(from, requested, reports, retry);
-  const alternative = useRoad(from, proposed, reports, retry);
+  const original = useRoad(pickup, dropoff, reports, retry);
+  const alternative = useRoad(pickup, proposed, reports, retry);
   const altRoad = alternative.result?.options[0] ?? null;
   const eligible = !!altRoad && isImprovement(altRoad.dropoffPoint, analysis);
   const suggested = eligible && proposed ? proposed : null;
   const useAlt = !!suggested && !direct;
-  const target = useAlt ? suggested : requested;
+  const target = useAlt ? suggested : dropoff;
   const routeData = useAlt ? alternative : original;
   const options = (routeData.result?.options ?? []).filter(
     (option) => !useAlt || isImprovement(option.dropoffPoint, analysis),
   );
   const road = options.find((r) => r.id === choice) ?? options[0] ?? null;
-  const directWalk = useWalk(useAlt ? (original.result?.options[0] ?? null) : road, requested, requested);
-  const altWalk = useWalk(useAlt ? road : eligible ? altRoad : null, proposed ?? requested, requested);
+  const directWalk = useWalk(useAlt ? (original.result?.options[0] ?? null) : road, dropoff, dropoff);
+  const altWalk = useWalk(useAlt ? road : eligible ? altRoad : null, proposed ?? dropoff, dropoff);
   const walk = useAlt ? altWalk : directWalk;
   const finding = (shouldFind && !found) || alternative.loading;
   const stop = road
     ? road.dropoffPoint.label === "Nearby road"
-      ? "Road near " + target.label
+      ? useAlt
+        ? "Road near " + target.label
+        : requested.label.startsWith("Near ")
+          ? requested.label
+          : "Road near " + requested.label
       : road.dropoffPoint.label
     : "No confirmed stop";
   const stopLabel = useAlt && road && road.dropoffGapMeters < 4 ? target.label : stop;
@@ -257,11 +275,12 @@ export default function App() {
     open(null);
     setView(next);
   }
-  function refresh() {
+  function refresh(manual = false, keepMap: GeoPoint | null = null) {
     setChoice("safest");
-    setDirect(false);
+    setDirect(manual);
+    setKeepView(keepMap);
     setSheet("normal");
-    setCollapsed(false);
+    if (!keepMap) setCollapsed(false);
     setFit((f) => f + 1);
     panel.current?.scrollTo(0, 0);
     open(null);
@@ -278,15 +297,21 @@ export default function App() {
   function choose(kind: "pickup" | "dropoff", point: RoutePoint) {
     if (kind === "pickup") setPickup(point);
     else setDropoff(point);
-    refresh();
+    // Keep a custom request on the requested road until the rider explicitly
+    // switches to an alternative. Preserve the user's map position between pins.
+    refresh(true, point.source === "map" ? point : null);
+    notify(kind === "pickup" ? "Pickup set" : "Drop-off set");
   }
-  function place(point: GeoPoint) {
-    if (!placing) return;
+  function startPlacement(kind: "pickup" | "dropoff") {
+    open(null);
+    setPlacing(kind);
+  }
+  function place(point: GeoPoint, kind: MapPlacementMode) {
     const selected: RoutePoint = { ...point, source: "map", label: coordLabel(point) };
-    if (placing === "area") {
+    if (kind === "area") {
       setArea(selected);
       setPlacing(null);
-    } else choose(placing, selected);
+    } else choose(kind, selected);
   }
   function cancelPlacement() {
     setPlacing(null);
@@ -301,6 +326,7 @@ export default function App() {
     open("report");
   }
   function compareStop(useDirect: boolean) {
+    setKeepView(null);
     panel.current?.scrollTo(0, 0);
     setDirect(useDirect);
     setChoice("safest");
@@ -310,10 +336,11 @@ export default function App() {
   }
   function save(report: MapReport) {
     setAdditions((current) => [report, ...current]);
-    refresh();
+    refresh(direct);
     notify("Report added to this simulation");
   }
   function play() {
+    setKeepView(null);
     setPlaying((v) => !v);
     setSheet(playing ? "normal" : "peek");
     setFit((n) => n + 1);
@@ -507,7 +534,7 @@ export default function App() {
                   onClick={() => {
                     setPickup(dropoff);
                     setDropoff(pickup);
-                    refresh();
+                    refresh(true);
                   }}
                 >
                   <ArrowUpDown size={15} />
@@ -582,7 +609,7 @@ export default function App() {
                       ? "Pickup and destination are in the same place. Choose another point."
                       : routeData.loading
                         ? "Finding a road route…"
-                        : "No driving route available for these points."}
+                        : "Both pins are set. Couldn’t confirm a route. Choose a nearby street or retry."}
                     {!routeData.loading && !same && (
                       <button className="rc-text" onClick={() => setRetry((n) => n + 1)}>
                         Try again
@@ -628,6 +655,10 @@ export default function App() {
               reports={reports}
               suggested={useAlt}
               placing={placing}
+              keepView={keepView}
+              loading={routeData.loading}
+              onStartPlacement={startPlacement}
+              onEdit={(kind) => open(kind)}
               onPlace={place}
               cancel={cancelPlacement}
               onReports={reportList}
@@ -696,11 +727,7 @@ export default function App() {
             <PlacePicker
               kind={dialog}
               onChoose={(p) => choose(dialog, p)}
-              onPlace={() => {
-                const mode = dialog;
-                open(null);
-                setPlacing(mode);
-              }}
+              onPlace={() => startPlacement(dialog)}
             />
           )}
           {dialog === "report" && (
@@ -859,8 +886,9 @@ export default function App() {
               </p>
               <h3>Try a trip</h3>
               <p>
-                Choose a scenario, or edit either location. Use View drop-off to inspect the walk from the road
-                to your pin. Compare the stops, preview the drive and walk, then open Assessment to see which
+                Tap a spot on the map and choose Set pickup or Set drop-off. To search by name, select either
+                location in the planner or tap its pin. Use View drop-off to inspect the walk from the road to
+                your pin. Compare the stops, preview the drive and walk, then open Assessment to see which
                 reports influenced the decision.
               </p>
               <p>Map layers change only what you see. Add or resolve a report to change the evidence.</p>

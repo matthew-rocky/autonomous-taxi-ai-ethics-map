@@ -107,7 +107,7 @@ export async function fetchRoadRouteOptions(
     );
     const routes =
       roadCache.get(key) ??
-      (await withRoutingDeadline(signal, (child) => provider.fetch(pickup, dropoff, child)));
+      (await withRoutingDeadline(signal, (child) => provider.fetch(pickup, dropoff, child), 12000));
     if (!routes?.length) continue;
     const result = buildRoadRoutingResult(routes, pickup, dropoff, reports, provider.source, provider.label);
     if (!result) continue;

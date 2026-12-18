@@ -1,8 +1,20 @@
-.leaflet-container.ottawa-map { background-color: #e9edf2; }
-.leaflet-container.ottawa-map-night { background-color: #142236; }
-.ottawa-map .leaflet-bottom.leaflet-right { bottom: 0; right: 0; }
+.leaflet-container.ottawa-map {
+  background-color: #e9edf2;
+}
+.leaflet-container.ottawa-map-night {
+  background-color: #142236;
+}
+.ottawa-map .leaflet-bottom.leaflet-right {
+  bottom: 0;
+  right: 0;
+}
 .ottawa-map .leaflet-control-attribution {
-  font: 10px/1.6 "Inter Variable", Inter, Arial, system-ui, sans-serif;
+  font:
+    10px/1.6 "Inter Variable",
+    Inter,
+    Arial,
+    system-ui,
+    sans-serif;
   padding: 0 5px;
   max-width: none;
   border: none !important;
@@ -14,5 +26,34 @@
   background: #0e192bbb !important;
   color: #b6c5d8 !important;
 }
-.ottawa-map .leaflet-control-attribution a { color: inherit; }
-.ottawa-night-tile { filter: sepia(1) hue-rotate(172deg) brightness(1.3) saturate(1.6); }
+.ottawa-map .leaflet-control-attribution a {
+  color: inherit;
+}
+.ottawa-night-tile {
+  filter: invert(1) hue-rotate(180deg) saturate(0.65) contrast(0.88) brightness(1.15);
+}
+/* Leaflet gives every canvas a z-index of 100, even inside the tile pane.
+   Keep the local drawing behind network tiles, including while zooming. */
+.ottawa-map .leaflet-tile-pane > canvas {
+  z-index: 0;
+}
+.ottawa-map .leaflet-tile-pane img.leaflet-tile:not(.leaflet-tile-loaded) {
+  visibility: hidden;
+}
+
+.ottawa-day-tile {
+  filter: saturate(0.65);
+}
+.rc-map-warning {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 5px 9px;
+  border-radius: 8px;
+  background: var(--float);
+  z-index: 409;
+  bottom: 78px;
+  font-size: 12px;
+  text-align: center;
+  pointer-events: none;
+}

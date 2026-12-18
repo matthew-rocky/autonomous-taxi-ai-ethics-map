@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useMap } from "react-leaflet";
 import L from "leaflet";
 import terrain from "@/data/ottawa/terrain.json";
@@ -11,10 +11,10 @@ import "./ottawa-basemap.css";
 const ORIGIN = [4744, 5864];
 const EXTENT = 2048;
 const ATTRIBUTION =
-  '<a href="https://openfreemap.org/" target="_blank" rel="noreferrer">OpenFreeMap</a> · <a href="https://openmaptiles.org/" target="_blank" rel="noreferrer">© OpenMapTiles</a> · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap</a>';
-const CARTO = '<a href="https://carto.com/attributions" target="_blank" rel="noreferrer">© CARTO</a>';
+  '<a href="https://openfreemap.org/" target="_blank" rel="noreferrer">OpenFreeMap</a> · <a href="https://openmaptiles.org/" target="_blank" rel="noreferrer">© OpenMapTiles</a> · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors</a>';
+const TILE_URL = import.meta.env.VITE_MAP_TILE_URL || "https://tile.openstreetmap.org/{z}/{x}/{y}.png";
 
-function decode(encoded: string) {
+function decode(encoded: string, step = 1) {
   const path = new Path2D();
   let i = 0;
   function delta() {
@@ -31,11 +31,11 @@ function decode(encoded: string) {
   while (i < encoded.length) {
     let x = delta(),
       y = delta();
-    path.moveTo(x, y);
+    path.moveTo(x * step, y * step);
     while (i < encoded.length && encoded[i] !== ";") {
       x += delta();
       y += delta();
-      path.lineTo(x, y);
+      path.lineTo(x * step, y * step);
     }
     i++;
   }
@@ -47,8 +47,26 @@ const paths = {
   green: decode(terrain.green),
   urban: decode(terrain.urban),
   buildings: decode(terrain.buildings),
-  roads: [detail.road0, streets.road1, streets.road2, streets.road3, detail.road4, detail.road5].map(decode),
+  roads: [detail.road0, streets.road1, streets.road2, streets.road3, detail.road4, detail.road5].map((line) =>
+    decode(line),
+  ),
 };
+
+// Regional paths share the downtown projection but are quantized to 8 units.
+// One shared chunk is decoded once across theme changes and map remounts.
+async function loadRegion() {
+  const { geography } = await import("@/data/ottawa/region");
+  return {
+    water: decode(geography.water, 8),
+    green: decode(geography.green, 8),
+    urban: decode(geography.urban, 8),
+    roads: geography.roads.map((line) => decode(line, 8)),
+    districts: geography.districts,
+    streets: geography.streets,
+  };
+}
+type Region = Awaited<ReturnType<typeof loadRegion>>;
+let regionPromise: Promise<Region> | undefined;
 
 const night = {
   land: "#142236",
@@ -79,7 +97,7 @@ type Palette = typeof night;
 type Name = { x: number; y: number; angle: number; text: string; color: string; font: string; halo: string };
 
 // Make placement independent of the viewport to avoid popping while panning.
-function layout(ctx: CanvasRenderingContext2D, zoom: number, scale: number, colors: Palette) {
+function layout(ctx: CanvasRenderingContext2D, zoom: number, scale: number, colors: Palette, region?: Region) {
   const labels: Name[] = [];
   const occupied: { x: number; y: number; w: number; h: number }[] = [];
   function place(
@@ -181,6 +199,33 @@ function layout(ctx: CanvasRenderingContext2D, zoom: number, scale: number, colo
       (length * scale) / 2,
     );
   }
+  if (region && zoom <= 17) {
+    for (const [rank, x, y, name] of region.districts) {
+      if (zoom < 11 && rank > 4) continue;
+      const large = rank <= 3;
+      place(
+        x * scale,
+        y * scale,
+        0,
+        large ? name.toUpperCase() : name,
+        large ? colors.district : colors.street,
+        `${large ? 600 : 500} ${size - (large ? 0 : 1)}px "Inter Variable", Inter, Arial, system-ui, sans-serif`,
+        colors.land,
+      );
+    }
+    for (const [, x, y, degrees, length, name] of region.streets) {
+      place(
+        x * scale,
+        y * scale,
+        (degrees * Math.PI) / 180,
+        name,
+        colors.street,
+        `500 ${size - 1}px "Inter Variable", Inter, Arial, system-ui, sans-serif`,
+        colors.land,
+        length * scale,
+      );
+    }
+  }
   return labels;
 }
 
@@ -191,6 +236,29 @@ class StreetMap extends L.Layer {
   private priorZoom = NaN;
   private origin: L.Point | null = null;
   private frame = 0;
+  private region?: Region;
+  private requestedRegion = false;
+  private prefetch = 0;
+  private readonly warmRegion = () => this.expand();
+
+  private expand() {
+    if (this.requestedRegion) return;
+    this.requestedRegion = true;
+    regionPromise ??= loadRegion();
+    regionPromise
+      .then((region) => {
+        this.region = region;
+        this.priorZoom = NaN;
+        if (this.canvas.isConnected) this.schedule();
+      })
+      .catch(() => {
+        // The downtown layer and online tiles remain usable if the chunk fails.
+        this._map?.fire("regionunavailable");
+        regionPromise = undefined;
+        this.requestedRegion = false;
+      });
+  }
+
   constructor(dark: boolean) {
     super();
     L.setOptions(this, { attribution: ATTRIBUTION, pane: "tilePane" });
@@ -203,12 +271,22 @@ class StreetMap extends L.Layer {
     this.getPane()!.appendChild(this.canvas);
     map.on("move resize zoom", this.schedule, this);
     this.paint();
+    // After the first frame, warm the separate regional chunk for offline zooms.
+    if (!this.requestedRegion) {
+      this.prefetch = window.requestIdleCallback
+        ? window.requestIdleCallback(this.warmRegion, { timeout: 2500 })
+        : window.setTimeout(this.warmRegion, 1800);
+    }
+    window.addEventListener("online", this.warmRegion);
     return this;
   }
 
   onRemove(map: L.Map) {
     map.off("move resize zoom", this.schedule, this);
     cancelAnimationFrame(this.frame);
+    if (window.cancelIdleCallback) window.cancelIdleCallback(this.prefetch);
+    else window.clearTimeout(this.prefetch);
+    window.removeEventListener("online", this.warmRegion);
     this.canvas.remove();
     return this;
   }
@@ -251,6 +329,10 @@ class StreetMap extends L.Layer {
     const unit = 2 ** (z - 14);
     const left = origin.x - ORIGIN[0] * unit * 256;
     const top = origin.y - ORIGIN[1] * unit * 256;
+    const coreSize = 6 * unit * 256;
+    const outside = left < 0 || top < 0 || left + widthPx > coreSize || top + heightPx > coreSize;
+    if (outside) this.expand();
+    const region = outside ? this.region : undefined;
     const colors = this.palette;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
@@ -264,6 +346,7 @@ class StreetMap extends L.Layer {
     for (const key of ["urban", "green", "water", "buildings"] as const) {
       if (z < 14.3 && key === "buildings") continue;
       ctx.fillStyle = colors[key];
+      if (region && key !== "buildings") ctx.fill(region[key], "evenodd");
       ctx.fill(paths[key], "evenodd");
     }
     ctx.lineCap = ctx.lineJoin = "round";
@@ -273,11 +356,12 @@ class StreetMap extends L.Layer {
       if (i === 0 && z < 14.3) return;
       ctx.strokeStyle = colors.roads[i];
       ctx.lineWidth = widths[i] * width;
+      if (region) ctx.stroke(region.roads[i]);
       ctx.stroke(path);
     });
     ctx.restore();
     if (this.priorZoom !== z) {
-      this.names = layout(ctx, z, scale, colors);
+      this.names = layout(ctx, z, scale, colors, this.region);
       this.priorZoom = z;
     }
     ctx.textAlign = "center";
@@ -314,6 +398,7 @@ function bounds() {
 
 export function OttawaBasemap({ dark }: { dark: boolean }) {
   const map = useMap();
+  const [missing, setMissing] = useState(false);
   useEffect(() => {
     const container = map.getContainer();
     container.classList.add("ottawa-map");
@@ -321,30 +406,63 @@ export function OttawaBasemap({ dark }: { dark: boolean }) {
     const attribution = map.attributionControl ?? L.control.attribution().addTo(map);
     attribution.setPrefix(false);
     const layer = new StreetMap(dark).addTo(map);
-    const remote = L.tileLayer(
-      `https://a.basemaps.cartocdn.com/${dark ? "dark_all" : "light_all"}/{z}/{x}/{y}@2x.png`,
-      {
-        attribution: CARTO,
-        maxZoom: 19,
-        zIndex: 2,
-        keepBuffer: 1,
-        className: dark ? "ottawa-night-tile" : "",
-      },
-    );
+    const remote = L.tileLayer(TILE_URL, {
+      maxZoom: 19,
+      zIndex: 2,
+      keepBuffer: 1,
+      updateWhenIdle: true,
+      className: dark ? "ottawa-night-tile" : "ottawa-day-tile",
+    });
     const local = bounds();
+    const region = L.latLngBounds(
+      L.CRS.EPSG3857.pointToLatLng(L.point(4704 * 256, 5840 * 256), 14),
+      L.CRS.EPSG3857.pointToLatLng(L.point(4800 * 256, 5888 * 256), 14),
+    );
+    let regionUnavailable = false;
     const update = () => {
-      const outside = !local.contains(map.getBounds()) || map.getZoom() > 17.5;
+      const viewport = map.getBounds();
+      const z = map.getZoom();
+      // Prefer the detailed city map and wider regional overview whenever
+      // they cover the viewport. Fetch online tiles only for other views.
+      const outside =
+        !region.contains(viewport) ||
+        z > 17.5 ||
+        ((regionUnavailable || z >= 13.5) && !local.contains(viewport));
       if (outside && !map.hasLayer(remote)) remote.addTo(map);
       if (!outside && map.hasLayer(remote)) remote.remove();
+      if (!outside) setMissing(false);
     };
+    remote.on("tileerror", () => {
+      if (map.hasLayer(remote)) setMissing(true);
+    });
+    remote.on("load", () => {
+      const images = remote.getContainer()?.querySelectorAll("img.leaflet-tile");
+      if (images?.length && Array.from(images).every((img) => img.classList.contains("leaflet-tile-loaded")))
+        setMissing(false);
+    });
+    const retry = () => {
+      if (map.hasLayer(remote)) remote.redraw();
+    };
+    window.addEventListener("online", retry);
+    const fallback = () => {
+      regionUnavailable = true;
+      update();
+    };
+    map.on("regionunavailable", fallback);
     map.on("moveend resize", update);
     update();
     return () => {
+      window.removeEventListener("online", retry);
+      map.off("regionunavailable", fallback);
       map.off("moveend resize", update);
       remote.remove();
       layer.remove();
       container.classList.remove("ottawa-map", "ottawa-map-night");
     };
   }, [map, dark]);
-  return null;
+  return missing ? (
+    <div className="rc-map-warning" role="status">
+      Some street detail is unavailable
+    </div>
+  ) : null;
 }

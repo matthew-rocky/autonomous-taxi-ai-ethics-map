@@ -4,6 +4,8 @@ import L from "leaflet";
 import {
   Check,
   CircleAlert,
+  CircleDot,
+  Search,
   Footprints,
   Layers3,
   LocateFixed,
@@ -34,7 +36,11 @@ type Props = {
   reports: MapReport[];
   placing: MapPlacementMode | null;
   suggested: boolean;
-  onPlace: (p: GeoPoint) => void;
+  keepView: GeoPoint | null;
+  loading: boolean;
+  onEdit: (kind: "pickup" | "dropoff") => void;
+  onStartPlacement: (kind: "pickup" | "dropoff") => void;
+  onPlace: (p: GeoPoint, kind: MapPlacementMode) => void;
   cancel: () => void;
   onReports: (id?: string) => void;
   onRoute: () => void;
@@ -56,6 +62,7 @@ export function TripMap(props: Props) {
         zoomSnap={0.1}
         zoomDelta={0.75}
         zoomControl={false}
+        doubleClickZoom={window.matchMedia("(pointer: fine)").matches}
         attributionControl={true}
         zoomAnimation={false}
         markerZoomAnimation={false}
@@ -76,6 +83,10 @@ function MapContent({
   zones,
   reports,
   placing,
+  keepView,
+  loading,
+  onStartPlacement,
+  onEdit,
   suggested,
   onPlace,
   cancel,
@@ -88,6 +99,13 @@ function MapContent({
 }: Props) {
   const map = useMap();
   const [layers, setLayers] = useState(false);
+  const [picked, setPicked] = useState<GeoPoint | null>(null);
+  const hasFitted = useRef(false);
+  const lastPlacement = useRef<GeoPoint | null>(null);
+  useEffect(() => {
+    setPicked(null);
+    setLayers(false);
+  }, [refit, playing, placing]);
   const [showZones, setShowZones] = useState(true);
   const [showReports, setShowReports] = useState(false);
   const [labels, setLabels] = useState(true);
@@ -120,8 +138,22 @@ function MapContent({
     const resize = () => {
       cancelAnimationFrame(token);
       token = requestAnimationFrame(() => {
-        map.invalidateSize({ pan: false });
-        fit();
+        map.invalidateSize({ pan: true, animate: false });
+        // Do not zoom away from the chosen street when a pending route or
+        // address arrives between two map taps.
+        if (!hasFitted.current || (!placing && (!keepView || closeUp))) {
+          fit();
+          hasFitted.current = true;
+        } else if (!placing && keepView && lastPlacement.current !== keepView) {
+          // A phone's bottom sheet can cover a newly placed point as it reopens.
+          map.panInside(ll(keepView), {
+            paddingTopLeft: [35, 75],
+            paddingBottomRight: [55, 65],
+            animate: false,
+          });
+        }
+        lastPlacement.current = keepView;
+        redraw((n) => n + 1);
       });
     };
     const ro = new ResizeObserver(resize);
@@ -131,7 +163,7 @@ function MapContent({
       ro.disconnect();
       cancelAnimationFrame(token);
     };
-  }, [fit, map, refit]);
+  }, [fit, map, refit, placing, keepView, closeUp]);
   useEffect(() => {
     if (!playing) {
       setPhase(0);
@@ -150,17 +182,30 @@ function MapContent({
     token = requestAnimationFrame(update);
     return () => cancelAnimationFrame(token);
   }, [playing, road, walk, fit]);
+  function selectPosition(e: L.LeafletMouseEvent) {
+    if (control.current?.contains(e.originalEvent.target as Node)) return;
+    setLayers(false);
+    const point = { latitude: e.latlng.lat, longitude: e.latlng.lng };
+    if (placing) {
+      onPlace(point, placing);
+    } else if (!playing) {
+      setPicked(point);
+    }
+  }
   useMapEvents({
-    click: (e) => {
-      setLayers(false);
-      if (placing) onPlace({ latitude: e.latlng.lat, longitude: e.latlng.lng });
-    },
+    click: selectPosition,
+    contextmenu: selectPosition,
+    dragstart: () => setPicked(null),
+    zoomstart: () => setPicked(null),
     move: () => redraw((x) => x + 1),
     zoom: () => redraw((x) => x + 1),
   });
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setLayers(false);
+      if (e.key === "Escape") {
+        setLayers(false);
+        setPicked(null);
+      }
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
@@ -168,11 +213,12 @@ function MapContent({
   const control = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const node = control.current!;
-    L.DomEvent.disableClickPropagation(node);
-    L.DomEvent.disableScrollPropagation(node);
-    return () => {
-      L.DomEvent.off(node);
-    };
+    // Block map gestures on buttons without Leaflet's synthetic double-tap
+    // handler swallowing the second tap before React can dispatch it.
+    const stop = (e: Event) => e.stopPropagation();
+    const events = ["mousedown", "touchstart", "contextmenu", "dblclick", "wheel"];
+    events.forEach((name) => node.addEventListener(name, stop));
+    return () => events.forEach((name) => node.removeEventListener(name, stop));
   }, []);
   const render = useMemo(() => {
     const xy = (p: GeoPoint) => map.latLngToContainerPoint(ll(p));
@@ -203,7 +249,7 @@ function MapContent({
     }));
     const showBig = w >= 650 && h >= 395;
     const blocked = pins.map(({ point: { x, y } }) => [x - 20, y - 28, x + 20, y + 20]);
-    blocked.push([w - 57, 0, w, 206], [0, h - 62, w, h], [0, 0, w <= 500 ? 204 : 385, 65]);
+    blocked.push([w - 57, 0, w, 206], [0, h - 62, w, h], [0, 0, w < 650 ? Math.min(w - 52, 370) : 585, 65]);
     const boxes = pins.map(({ kind, label, point: { x, y } }) => {
       const compact = !showBig;
       const width = compact
@@ -251,13 +297,26 @@ function MapContent({
       return [{ point, report: r }];
     });
     return { a, b, c, start, w, h, drive, steps, pins, boxes, areas, markers, showBig, separate };
-  }, [map, revision, road, walk, zones, from, requested, reports, stop, suggested]);
+  }, [map, revision, road, walk, zones, from, requested, reports, stop, suggested, closeUp]);
   const { a, b, c, start, w, h, drive, steps, pins, boxes, areas, markers, showBig, separate } = render;
   const walking = playing && !!walk && phase > 0.7;
   const vehicle = along(
     walking ? steps : drive,
     !playing ? 0.38 : walking ? (phase - 0.7) / 0.3 : phase / (walk ? 0.7 : 1),
   );
+  const candidate = picked && !placing && !playing ? map.latLngToContainerPoint(ll(picked)) : null;
+  const actionWidth = Math.min(258, w - 16);
+  const useBelow = candidate && candidate.y < 170 && h - candidate.y > 112;
+  function usePoint(kind: "pickup" | "dropoff") {
+    if (!picked) return;
+    setPicked(null);
+    onPlace(picked, kind);
+  }
+  function editPin(kind: string) {
+    setPicked(null);
+    if (kind === "stop") onRoute();
+    else onEdit(kind === "origin" ? "pickup" : "dropoff");
+  }
   const path = (pts: L.Point[]) => pts.map((p) => p.x + "," + p.y).join(" ");
   return (
     <>
@@ -365,7 +424,7 @@ function MapContent({
               title={caption + " · " + label}
               aria-label={caption + " · " + label}
               className={"rc-pin " + kind}
-              onClick={onRoute}
+              onClick={() => editPin(kind)}
               style={{ left: point.x, top: point.y }}
             >
               {kind === "destination" ? (
@@ -378,7 +437,7 @@ function MapContent({
               <button
                 className={"rc-tag " + kind + (showBig ? "" : " mini")}
                 title={label}
-                onClick={onRoute}
+                onClick={() => editPin(kind)}
                 style={boxes[i]!}
               >
                 <span>{caption}</span>
@@ -408,7 +467,10 @@ function MapContent({
             title="Map layers"
             aria-label="Map layers"
             aria-expanded={layers}
-            onClick={() => setLayers(!layers)}
+            onClick={() => {
+              setPicked(null);
+              setLayers(!layers);
+            }}
           >
             <Layers3 size={19} />
           </button>
@@ -425,8 +487,10 @@ function MapContent({
             title="Fit trip"
             aria-label="Fit trip"
             onClick={() => {
+              setPicked(null);
               setInspecting(undefined);
-              if (!closeUp) fit();
+              if (closeUp) hasFitted.current = false;
+              else fit();
             }}
           >
             <LocateFixed size={20} />
@@ -450,52 +514,126 @@ function MapContent({
             <small>Hiding a layer keeps its reports in the assessment.</small>
           </div>
         )}
-        {!placing && (
-          <button
-            className="rc-report-map"
-            onClick={onReport}
-            aria-label="Report a concern"
-            title="Report a concern"
-          >
-            <Flag size={16} />
-            <span>Report a concern</span>
-          </button>
+        {picked && candidate && (
+          <>
+            <span className="rc-spot" aria-hidden="true" style={{ left: candidate.x, top: candidate.y }} />
+            <div
+              className="rc-location-popup"
+              role="group"
+              aria-label="Choose location"
+              style={{
+                width: actionWidth,
+                left: Math.max(8, Math.min(candidate.x - actionWidth / 2, w - actionWidth - 8)),
+                top: Math.max(6, Math.min(h - 108, candidate.y + (useBelow ? 19 : -114))),
+              }}
+            >
+              <div className="rc-coordinate">
+                <MapPin size={15} />
+                <span>
+                  {picked.latitude.toFixed(5)}, {picked.longitude.toFixed(5)}
+                </span>
+                <button aria-label="Dismiss location" onClick={() => setPicked(null)}>
+                  <X size={17} />
+                </button>
+              </div>
+              <div className="rc-location-options">
+                <button onClick={() => usePoint("pickup")}>
+                  <CircleDot size={15} />
+                  Set pickup
+                </button>
+                <button onClick={() => usePoint("dropoff")}>
+                  <MapPin size={15} />
+                  Set drop-off
+                </button>
+              </div>
+            </div>
+          </>
         )}
-        {!placing && !playing && walk && (
-          <button
-            className="rc-zoom-stop"
-            aria-pressed={closeUp}
-            onClick={() => setInspecting(closeUp ? undefined : { leg: walk, key: refit })}
-          >
-            {closeUp ? <Route size={16} /> : <ScanSearch size={16} />}
-            {closeUp ? "Full trip" : "View drop-off"}
-          </button>
+        {!placing && (
+          <div className="rc-toolbar">
+            {!playing && (
+              <div className="rc-endpoints" role="group" aria-label="Choose on map">
+                <button
+                  title="Set pickup on map"
+                  aria-label="Set pickup on map"
+                  onClick={() => onStartPlacement("pickup")}
+                >
+                  <CircleDot size={16} />
+                  <span>Pickup</span>
+                </button>
+                <button
+                  title="Set drop-off on map"
+                  aria-label="Set drop-off on map"
+                  onClick={() => onStartPlacement("dropoff")}
+                >
+                  <MapPin size={16} />
+                  <span>Drop-off</span>
+                </button>
+              </div>
+            )}
+            <button
+              className="rc-report-map"
+              onClick={onReport}
+              aria-label="Report a concern"
+              title="Report a concern"
+            >
+              <Flag size={16} />
+              <span>Report a concern</span>
+            </button>
+            {!playing && walk && (
+              <button
+                className="rc-zoom-stop"
+                aria-pressed={closeUp}
+                aria-label={closeUp ? "Full trip" : "View drop-off"}
+                title={closeUp ? "Full trip" : "View drop-off"}
+                onClick={() => {
+                  setPicked(null);
+                  if (closeUp) hasFitted.current = false;
+                  setInspecting(closeUp ? undefined : { leg: walk, key: refit });
+                }}
+              >
+                {closeUp ? <Route size={16} /> : <ScanSearch size={16} />}
+                <span>{closeUp ? "Full trip" : "View drop-off"}</span>
+              </button>
+            )}
+          </div>
         )}
         {placing ? (
           <div className="rc-place-banner">
-            Tap the map to set{" "}
-            {placing === "area"
-              ? "a report location"
-              : placing === "dropoff"
-                ? "your destination"
-                : "your pickup"}
+            <span role="status">
+              Tap the map to set{" "}
+              {placing === "area" ? "a report location" : placing === "dropoff" ? "drop-off" : "pickup"}
+            </span>
+            {placing !== "area" && (
+              <button className="rc-place-search" onClick={() => onEdit(placing)} aria-label="Search addresses">
+                <Search size={16} />
+                <span>Search</span>
+              </button>
+            )}
             <button onClick={cancel} aria-label="Cancel placement">
               <X size={17} />
             </button>
           </div>
         ) : (
           <div className="rc-legend">
-            <span>
-              <i className="drive-key" />
-              Drive
-            </span>
+            {road ? (
+              <span>
+                <i className="drive-key" />
+                Drive
+              </span>
+            ) : (
+              <span>
+                <MapPin size={14} />
+                {loading ? "Finding route…" : "Pins set · No route confirmed"}
+              </span>
+            )}
             {walk && (
               <span>
                 <i className="walk-key" />
                 {walk.isEstimated ? "Est. walk" : "Walk"}
               </span>
             )}
-            {showZones && areas.length > 0 && (
+            {road && showZones && areas.length > 0 && (
               <span>
                 <i className="zone-key" />
                 Uncertainty zone
