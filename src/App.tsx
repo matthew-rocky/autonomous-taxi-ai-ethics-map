@@ -169,6 +169,7 @@ export default function App() {
   const [toast, setToast] = useState("");
   const [dynamic, setDynamic] = useState<{ key: MapReport[]; from: RoutePoint; point: RoutePoint | null }>();
   const timer = useRef(0);
+  const didDrag = useRef(false);
   const drag = useRef<{ start: number; mode: typeof sheet } | null>(null);
   const panel = useRef<HTMLDivElement>(null);
   const { resolvedTheme, setPreference } = useThemePreference();
@@ -334,8 +335,10 @@ export default function App() {
     const delta = evt.clientY - drag.current.start;
     const order = ["peek", "normal", "full"] as const;
     const pos = order.indexOf(drag.current.mode);
-    if (Math.abs(delta) > 24) setSheet(order[Math.min(2, Math.max(0, pos + (delta < 0 ? 1 : -1)))]);
-    else setSheet(sheet === "full" ? "normal" : "full");
+    // Let clicks handle taps. Moving the sheet on touch release can send
+    // the following synthetic click to a different control underneath it.
+    didDrag.current = Math.abs(delta) > 24;
+    if (didDrag.current) setSheet(order[Math.min(2, Math.max(0, pos + (delta < 0 ? 1 : -1)))]);
     drag.current = null;
   }
   const links = nav.map(([id, label, Icon]) => (
@@ -402,6 +405,7 @@ export default function App() {
               className="rc-handle"
               onPointerDown={(evt) => {
                 evt.currentTarget.setPointerCapture(evt.pointerId);
+                didDrag.current = false;
                 drag.current = { start: evt.clientY, mode: sheet };
               }}
               onPointerUp={shiftSheet}
@@ -409,7 +413,7 @@ export default function App() {
                 drag.current = null;
               }}
               onClick={(e) => {
-                if (e.detail === 0) setSheet(sheet === "full" ? "normal" : "full");
+                if (!didDrag.current || e.detail === 0) setSheet(sheet === "full" ? "normal" : "full");
               }}
             >
               <i />
