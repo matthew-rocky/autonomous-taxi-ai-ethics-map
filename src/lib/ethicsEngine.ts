@@ -253,7 +253,7 @@ function evaluationReasons(
   else if (nearZone) reasons.push("The destination is near an active uncertainty overlay.");
 
   if (count) {
-    reasons.push(`${count} report${count !== 1 ? "s" : ""} fall within the immediate drop-off radius.`);
+    reasons.push(`${count} report${count !== 1 ? "s fall" : " falls"} within the immediate drop-off radius.`);
     reasons.push(`Average severity is ${avgSeverity.toFixed(1)} out of 5.`);
   }
   if (recentCount) reasons.push(`${recentCount} report${recentCount !== 1 ? "s are" : " is"} less than 24 hours old.`);
@@ -358,10 +358,10 @@ function evaluateLocationCore(
   const nearestDistance = Math.min(...withDistances.map((incident) => incident.distanceKm ?? Number.POSITIVE_INFINITY));
 
   if (!relevant.length) {
-    const label: RiskLabel = nearZone && nearestZone && nearestZone.riskLabel === "Danger" ? "Caution" : "Normal";
+    const label: RiskLabel = insideZone || (nearZone && nearestZone?.riskLabel === "Danger") ? "Caution" : "Normal";
     const reasons = [
       "No reports fall inside the immediate drop-off radius.",
-      "No information does not mean safe; it means the system has no active community alert at this point.",
+      "Missing reports cannot establish that a stop is safe.",
     ];
     if (label === "Caution") reasons.unshift("The destination is near an active low-confidence area.");
 
@@ -587,9 +587,9 @@ function governanceChecklist(core: CoreEvaluation): GovernanceItem[] {
   if (core.label === "Danger") {
     return [
       {
-        label: "Do not normalize exact drop-off",
+        label: "Review the requested stop",
         status: "Required",
-        detail: "Recommend a higher-confidence curbside option within the short-walk limit.",
+        detail: "Check for an alternative within 900 m in a straight line, then discuss the actual walk with the rider.",
       },
       {
         label: "Show evidence",

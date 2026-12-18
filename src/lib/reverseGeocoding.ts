@@ -60,10 +60,12 @@ export async function reverseGeocodePoint(point: GeoPoint, signal?: AbortSignal)
 
 export function getRoutePointDisplayLabel(point: RoutePoint | null, type: EndpointType, geocodedAddress?: string | null) {
   if (!point) return `Select ${endpointLabel(type)}`;
-  if (geocodedAddress?.trim()) return geocodedAddress.trim();
-
   const label = point.label.trim();
-  if (label && !looksLikeCoordinateLabel(label)) return label;
+  const named = label && !looksLikeCoordinateLabel(label);
+  // A nearby street describes a point. It must not replace a selected landmark.
+  if (named && (point.source === "search" || point.source === "manual")) return label;
+  if (geocodedAddress?.trim()) return geocodedAddress.trim();
+  if (named) return label;
 
   return `Selected ${endpointLabel(type)} point`;
 }

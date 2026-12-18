@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
+  <defs><linearGradient id="brand" x2="1" y2="1"><stop stop-color="#5fc6ff"/><stop offset="1" stop-color="#2461ff"/></linearGradient></defs>
+  <rect width="40" height="40" rx="12" fill="url(#brand)"/>
+  <path d="M19 7Q20 5 21 7L33 31Q33.6 33.2 31 32L20 26L9 32Q6.4 33.2 7 31Z" fill="white"/>
+  <path d="M20 16L24 25L20 23L16 25Z" fill="#377ef8"/>
+</svg>

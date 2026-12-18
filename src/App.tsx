@@ -1,296 +1,882 @@
-import { AnimatePresence, motion } from "framer-motion";
 import {
-  AlertCircle,
-  ArrowUpRight,
-  Clock3,
-  Compass,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
+import {
+  Activity,
+  ArrowRight,
+  ArrowUpDown,
+  CarFront,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  CircleDot,
+  CircleHelp,
   FileText,
-  Layers3,
-  MapPinned,
-  UserCheck,
+  Footprints,
+  GitCompareArrows,
+  Layers,
+  Map,
+  MapPin,
+  Menu,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Pencil,
+  Play,
+  RotateCcw,
+  Scale,
+  ShieldAlert,
+  ShieldCheck,
+  Square,
+  Sun,
+  X,
+  type LucideIcon,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
-import { AnimatedBackground } from "@/components/AnimatedBackground";
-import { CategoryBreakdown } from "@/components/CategoryBreakdown";
-import { CompareScenarios } from "@/components/CompareScenarios";
-import { ConfidenceBadge } from "@/components/ConfidenceBadge";
-import { DecisionTracePanel } from "@/components/DecisionTracePanel";
-import { DecisionBrief } from "@/components/DecisionBrief";
-import { EthicsToolkit } from "@/components/EthicsToolkit";
-import { GUIDED_TOUR_STORAGE_KEY, GuidedTour } from "@/components/GuidedTour";
-import { Hero } from "@/components/Hero";
-import { Layout } from "@/components/Layout";
-import { AssessmentSignalMap } from "@/components/map/AssessmentSignalMap";
-import { MapReportView } from "@/components/map/MapReportView";
-import { PrototypeExplanationPanel } from "@/components/PrototypeExplanationPanel";
-import { RecommendationPanel } from "@/components/RecommendationPanel";
-import { RiskRadarChart } from "@/components/RiskRadarChart";
-import { RiskScoreCard } from "@/components/RiskScoreCard";
-import { ScenarioSelector } from "@/components/ScenarioSelector";
-import { StakeholderPanel } from "@/components/StakeholderPanel";
-import { WhyRecommendationPanel } from "@/components/WhyRecommendationPanel";
-import { createScenarios } from "@/data/scenarios";
-import { analyzeAllScenarios, formatTimestamp } from "@/lib/ethicsEngine";
-import { cn, riskLevelTone } from "@/lib/utils";
-import type { IncidentRecord, ScenarioAnalysis, ViewMode } from "@/types";
+import { TripMap } from "@/components/TripMap";
+import { PlacePicker } from "@/components/PlacePicker";
+import { TripReport } from "@/components/TripReport";
+import { ResearchViews } from "@/components/ResearchViews";
+import {
+  asPoint,
+  confidenceNames,
+  coordLabel,
+  distanceLabel,
+  findAlternative,
+  isImprovement,
+  origin,
+  presets,
+  useEvidence,
+  usePointName,
+  useRoad,
+  useWalk,
+} from "@/lib/trip";
+import { getSafePickupDropoffSuggestions } from "@/lib/safePointSuggestions";
+import { getReportCenter } from "@/lib/tripReports";
+import { gapMeters, type RoadOption } from "@/lib/routing";
+import { useThemePreference } from "@/lib/theme";
+import type { GeoPoint, MapPlacementMode, MapReport, RoutePoint, ViewMode } from "@/types";
+import type { WalkLeg } from "@/lib/walk";
 
-export default function App() {
-  const scenarios = useMemo(() => createScenarios(), []);
-  const analyses = useMemo(() => analyzeAllScenarios(scenarios), [scenarios]);
-  const [activeView, setActiveView] = useState<ViewMode>("map");
-  const [selectedScenario, setSelectedScenario] = useState("Default Ottawa demo");
-  const [tourOpen, setTourOpen] = useState(false);
+const nav: [ViewMode, string, LucideIcon][] = [
+  ["map", "Trip map", Map],
+  ["assessment", "Assessment", Activity],
+  ["compare", "Compare", GitCompareArrows],
+  ["brief", "Decision brief", FileText],
+  ["framework", "Ethics lab", Scale],
+];
+const titles = {
+  pickup: "Choose pickup",
+  dropoff: "Choose destination",
+  scenarios: "Ottawa scenarios",
+  route: "Route details",
+  reports: "Scenario reports",
+  report: "Report a concern",
+  help: "About RoboCab",
+  menu: "Navigation",
+};
+type DialogName = keyof typeof titles;
 
-  const selectedAnalysis = analyses.find((analysis) => analysis.scenarioName === selectedScenario) ?? analyses[0];
+const iconSize = 18;
 
-  useEffect(() => {
-    try {
-      if (!window.localStorage.getItem(GUIDED_TOUR_STORAGE_KEY)) {
-        const timeout = window.setTimeout(() => setTourOpen(true), 650);
-        return () => window.clearTimeout(timeout);
-      }
-    } catch {
-      const timeout = window.setTimeout(() => setTourOpen(true), 650);
-      return () => window.clearTimeout(timeout);
-    }
-  }, []);
-
-  return (
-    <>
-      <AnimatedBackground />
-      <Layout activeView={activeView} onViewChange={setActiveView} onReplayTour={() => setTourOpen(true)}>
-        {activeView !== "map" && activeView !== "framework" ? <Hero analysis={selectedAnalysis} onViewChange={setActiveView} /> : null}
-
-        <AnimatePresence mode="wait">
-          <motion.div
-            key={activeView}
-            initial={{ opacity: 0, y: 18 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -12 }}
-            transition={{ duration: 0.3, ease: "easeOut" }}
-          >
-            {activeView === "map" ? <MapReportView /> : null}
-            {activeView === "assessment" ? (
-              <AssessmentView
-                analyses={analyses}
-                selectedScenario={selectedScenario}
-                onSelectScenario={setSelectedScenario}
-                analysis={selectedAnalysis}
-                onViewChange={setActiveView}
-              />
-            ) : null}
-            {activeView === "compare" ? <CompareScenarios analyses={analyses} /> : null}
-            {activeView === "brief" ? <DecisionBrief analysis={selectedAnalysis} /> : null}
-            {activeView === "framework" ? <FrameworkView /> : null}
-          </motion.div>
-        </AnimatePresence>
-      </Layout>
-      <GuidedTour open={tourOpen} activeView={activeView} onOpenChange={setTourOpen} onViewChange={setActiveView} />
-    </>
-  );
-}
-
-interface AssessmentViewProps {
-  analyses: ScenarioAnalysis[];
-  selectedScenario: string;
-  onSelectScenario: (scenarioName: string) => void;
-  analysis: ScenarioAnalysis;
-  onViewChange: (view: ViewMode) => void;
-}
-
-function AssessmentView({
-  analyses,
-  selectedScenario,
-  onSelectScenario,
-  analysis,
-  onViewChange,
-}: AssessmentViewProps) {
-  return (
-    <section id="assessment" className="grid min-h-[calc(100vh-104px)] min-w-0 gap-4 md:gap-6 lg:grid-cols-[330px_1fr]">
-      <ScenarioSelector analyses={analyses} selectedScenario={selectedScenario} onSelect={onSelectScenario} />
-
-      <div className="grid min-w-0 gap-4 md:gap-6">
-        <ScenarioSummary analysis={analysis} onViewChange={onViewChange} />
-        <PrototypeExplanationPanel />
-
-        <div className="grid min-w-0 gap-4 md:gap-6 xl:grid-cols-[1.02fr_0.98fr]">
-          <RiskScoreCard evaluation={analysis.evaluation} />
-          <RiskField analysis={analysis} />
-        </div>
-
-        <div className="grid min-w-0 gap-4 md:gap-6 xl:grid-cols-[1fr_0.88fr]">
-          <CategoryBreakdown categories={analysis.evaluation.categoryBreakdown} />
-          <RiskRadarChart categories={analysis.evaluation.categoryBreakdown} />
-        </div>
-
-        <RecommendationPanel analysis={analysis} />
-        <WhyRecommendationPanel analysis={analysis} />
-        <DecisionTracePanel analysis={analysis} />
-        <StakeholderPanel evaluation={analysis.evaluation} />
-        <EvidencePanel analysis={analysis} />
-      </div>
-    </section>
-  );
-}
-
-function ScenarioSummary({ analysis, onViewChange }: { analysis: ScenarioAnalysis; onViewChange: (view: ViewMode) => void }) {
-  const expectedMatches = analysis.evaluation.label === analysis.scenario.expected;
-
-  return (
-    <section className="glass-panel-strong min-w-0 p-4 sm:p-5">
-      <div className="flex flex-col gap-5 xl:flex-row xl:items-start xl:justify-between">
-        <div>
-          <div className="metric-label">Scenario assessment</div>
-          <h2 className="mt-1 text-2xl font-semibold tracking-normal text-white sm:text-3xl">{analysis.scenarioName}</h2>
-          <p className="mt-3 max-w-3xl text-sm leading-6 text-slate-300">{analysis.scenario.summary}</p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <span className={`rounded-lg border px-3 py-1.5 text-xs font-bold ${riskLevelTone[analysis.evaluation.riskLevel]}`}>
-            {analysis.evaluation.riskLevel} signal pressure
-          </span>
-          <ConfidenceBadge confidence={analysis.evaluation.confidence} />
-        </div>
-      </div>
-
-      <div className="mt-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <SummaryMetric icon={MapPinned} label="Destination" value={analysis.destination.name} detail={analysis.destination.category} />
-        <SummaryMetric
-          icon={Layers3}
-          label="Uncertainty overlays"
-          value={String(analysis.zones.length)}
-          detail={analysis.evaluation.insideZone ? "Inside active overlay" : analysis.evaluation.nearZone ? "Near active overlay" : "No active overlay"}
-        />
-        <SummaryMetric
-          icon={Clock3}
-          label="Recent reports"
-          value={String(analysis.evaluation.recentCount)}
-          detail={`${analysis.evaluation.verifiedCount} verified`}
-        />
-        <SummaryMetric
-          icon={expectedMatches ? UserCheck : AlertCircle}
-          label="Confidence"
-          value={analysis.evaluation.confidence.label}
-          detail={analysis.evaluation.confidence.status}
-        />
-      </div>
-
-      <div className="mt-5 grid gap-3 sm:flex sm:flex-wrap">
-        <button type="button" className="secondary-button w-full sm:w-auto" onClick={() => onViewChange("brief")}>
-          <FileText className="size-4" aria-hidden="true" />
-          Decision Brief
-        </button>
-        <button type="button" className="secondary-button w-full sm:w-auto" onClick={() => onViewChange("compare")}>
-          <ArrowUpRight className="size-4" aria-hidden="true" />
-          Compare Scenarios
-        </button>
-      </div>
-    </section>
-  );
-}
-
-function SummaryMetric({
-  icon: Icon,
-  label,
-  value,
-  detail,
+function Modal({
+  name,
+  hidden,
+  close,
+  children,
 }: {
-  icon: typeof MapPinned;
-  label: string;
-  value: string;
-  detail: string;
+  name: DialogName;
+  hidden: boolean;
+  close: () => void;
+  children: ReactNode;
 }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const d = ref.current!;
+    if (!hidden) d.showModal();
+    return () => {
+      d.close();
+    };
+  }, [hidden]);
   return (
-    <div className="min-w-0 rounded-lg border border-white/10 bg-white/[0.04] p-4">
-      <div className="flex items-center gap-2 text-slate-400">
-        <Icon className="size-4" aria-hidden="true" />
-        <span className="text-xs font-semibold uppercase tracking-[0.08em]">{label}</span>
+    <dialog
+      ref={ref}
+      className="rc-modal"
+      aria-labelledby="rc-modal-title"
+      onCancel={(e) => {
+        e.preventDefault();
+        close();
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) close();
+      }}
+    >
+      <div className="rc-modal-inside">
+        <div className="rc-heading">
+          <h2 id="rc-modal-title">{titles[name]}</h2>
+          <button onClick={close} className="rc-icon" aria-label="Close">
+            <X size={19} />
+          </button>
+        </div>
+        {children}
       </div>
-      <div className="mt-3 break-words text-lg font-semibold text-white">{value}</div>
-      <div className="mt-1 break-words text-xs leading-5 text-slate-500">{detail}</div>
+    </dialog>
+  );
+}
+
+function RouteFacts({ road, walk }: { road: RoadOption; walk: WalkLeg | null }) {
+  return (
+    <div className="rc-facts">
+      <div>
+        <CarFront size={17} />
+        <b>{road.estimatedMinutes} min</b>
+        <span>{road.distanceKm.toFixed(2)} km drive</span>
+      </div>
+      <div>
+        <Footprints size={17} />
+        <b>{walk?.minutes ?? 0} min</b>
+        <span>
+          {walk ? distanceLabel(walk.distanceMeters) + (walk.isEstimated ? " est. walk" : " walk") : "No walk"}
+        </span>
+      </div>
     </div>
   );
 }
 
-function RiskField({ analysis }: { analysis: ScenarioAnalysis }) {
-  return (
-    <section className="glass-panel min-w-0 p-4 sm:p-5">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <div className="metric-label">Confidence field</div>
-          <h2 className="mt-1 text-xl font-semibold text-white">Ottawa signal map</h2>
-        </div>
-        <Compass className="size-5 text-cyan-200" aria-hidden="true" />
-      </div>
-
-      <AssessmentSignalMap analysis={analysis} />
-    </section>
+export default function App() {
+  const cases = useMemo(presets, []);
+  const [index, setIndex] = useState(0);
+  const [view, setView] = useState<ViewMode>("map");
+  const [dialog, setDialog] = useState<DialogName | null>(null);
+  const [pickup, setPickup] = useState(origin);
+  const [dropoff, setDropoff] = useState(() => asPoint(cases[0].destination));
+  const [additions, setAdditions] = useState<MapReport[]>([]);
+  const [resolved, setResolved] = useState<string[]>([]);
+  const [selectedReport, setSelectedReport] = useState("");
+  const [area, setArea] = useState<RoutePoint | null>(null);
+  const [placing, setPlacing] = useState<MapPlacementMode | null>(null);
+  const [direct, setDirect] = useState(false);
+  const [choice, setChoice] = useState("safest");
+  const [playing, setPlaying] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const [sheet, setSheet] = useState<"peek" | "normal" | "full">("normal");
+  const [retry, setRetry] = useState(0);
+  const [fit, setFit] = useState(0);
+  const [toast, setToast] = useState("");
+  const [dynamic, setDynamic] = useState<{ key: MapReport[]; from: RoutePoint; point: RoutePoint | null }>();
+  const timer = useRef(0);
+  const drag = useRef<{ start: number; mode: typeof sheet } | null>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const { resolvedTheme, setPreference } = useThemePreference();
+  const dark = resolvedTheme === "dark";
+  const from = usePointName(pickup);
+  const requested = usePointName(dropoff);
+  const { analysis, reports } = useEvidence(cases[index], requested, additions, resolved);
+  const e = analysis.evaluation;
+  const level = e.confidence.level;
+  const known = useMemo(() => findAlternative(analysis), [analysis]);
+  const same = gapMeters(from, requested) < 4;
+  const shouldFind = !known && level !== "white" && !same;
+  useEffect(() => {
+    if (!shouldFind) return;
+    const c = new AbortController();
+    const finish = (point: RoutePoint | null) => {
+      if (!c.signal.aborted) setDynamic({ key: reports, from, point });
+    };
+    const t = window.setTimeout(() => {
+      getSafePickupDropoffSuggestions(from, requested, reports, c.signal, "dropoff")
+        .then((res) => finish(res.suggestions[0]?.point ?? null))
+        .catch(() => finish(null));
+    }, 350);
+    return () => {
+      clearTimeout(t);
+      c.abort();
+    };
+  }, [shouldFind, from, requested, reports, retry]);
+  const found = dynamic?.key === reports && dynamic.from === from ? dynamic : undefined;
+  const proposed = same ? null : (known ?? (shouldFind ? (found?.point ?? null) : null));
+  const original = useRoad(from, requested, reports, retry);
+  const alternative = useRoad(from, proposed, reports, retry);
+  const altRoad = alternative.result?.options[0] ?? null;
+  const eligible = !!altRoad && isImprovement(altRoad.dropoffPoint, analysis);
+  const suggested = eligible && proposed ? proposed : null;
+  const useAlt = !!suggested && !direct;
+  const target = useAlt ? suggested : requested;
+  const routeData = useAlt ? alternative : original;
+  const options = (routeData.result?.options ?? []).filter(
+    (option) => !useAlt || isImprovement(option.dropoffPoint, analysis),
   );
-}
-
-function EvidencePanel({ analysis }: { analysis: ScenarioAnalysis }) {
-  return (
-    <section className="grid min-w-0 gap-4 xl:grid-cols-[0.9fr_1.1fr]">
-      <div className="glass-panel min-w-0 p-4 sm:p-5">
-          <div className="metric-label">Evidence trail</div>
-          <h2 className="mt-1 text-xl font-semibold text-white">Why this decision was made</h2>
-        <ul className="mt-5 grid gap-3">
-          {analysis.evaluation.reasons.map((reason) => (
-            <li key={reason} className="flex gap-3 text-sm leading-6 text-slate-300">
-              <span className="mt-2 size-1.5 shrink-0 rounded-full bg-cyan-300" />
-              <span>{reason}</span>
-            </li>
-          ))}
-        </ul>
-      </div>
-
-      <div className="glass-panel min-w-0 p-4 sm:p-5">
-        <div className="metric-label">Nearby reports</div>
-        <h2 className="mt-1 text-xl font-semibold text-white">Community signals</h2>
-        {analysis.evaluation.nearbyReports.length === 0 ? (
-          <div className="mt-5 rounded-lg border border-white/10 bg-white/[0.04] p-4 text-sm text-slate-300">
-            No active alerts found. This does not guarantee safety.
-          </div>
-        ) : (
-          <div className="mt-5 grid gap-3">
-            {analysis.evaluation.nearbyReports.slice(0, 5).map((report) => (
-              <ReportRow key={report.id} report={report} />
-            ))}
-          </div>
-        )}
-      </div>
-    </section>
+  const road = options.find((r) => r.id === choice) ?? options[0] ?? null;
+  const directWalk = useWalk(useAlt ? (original.result?.options[0] ?? null) : road, requested, requested);
+  const altWalk = useWalk(useAlt ? road : eligible ? altRoad : null, proposed ?? requested, requested);
+  const walk = useAlt ? altWalk : directWalk;
+  const finding = (shouldFind && !found) || alternative.loading;
+  const stop = road
+    ? road.dropoffPoint.label === "Nearby road"
+      ? "Road near " + target.label
+      : road.dropoffPoint.label
+    : "No confirmed stop";
+  const stopLabel = useAlt && road && road.dropoffGapMeters < 4 ? target.label : stop;
+  const isCustom = analysis.scenarioName === "Custom trip" || gapMeters(from, origin) > 1;
+  const trip = {
+    pickup: from.label,
+    requested: requested.label,
+    stop: stopLabel,
+    recommended: suggested?.label ?? null,
+    distanceKm: road?.distanceKm ?? null,
+    driveMinutes: road?.estimatedMinutes ?? null,
+    walkMeters: walk?.distanceMeters ?? (road ? 0 : null),
+    walkMinutes: walk?.minutes ?? (road ? 0 : null),
+    estimatedWalk: !!walk?.isEstimated,
+    isDirect: !useAlt,
+  };
+  const stops = useMemo(
+    () =>
+      [...reports].sort(
+        (a, b) => gapMeters(getReportCenter(a)!, requested) - gapMeters(getReportCenter(b)!, requested),
+      ),
+    [reports, requested],
   );
-}
+  function notify(message: string) {
+    clearTimeout(timer.current);
+    setToast(message);
+    timer.current = window.setTimeout(() => setToast(""), 3100);
+  }
+  function open(name: DialogName | null) {
+    setPlaying(false);
+    setDialog(name);
+    setPlacing(null);
+    setToast("");
+  }
+  function change(next: ViewMode) {
+    open(null);
+    setView(next);
+  }
+  function refresh() {
+    setChoice("safest");
+    setDirect(false);
+    setSheet("normal");
+    setCollapsed(false);
+    setFit((f) => f + 1);
+    panel.current?.scrollTo(0, 0);
+    open(null);
+  }
+  function select(i: number) {
+    setIndex(i);
+    setPickup(origin);
+    setDropoff(asPoint(cases[i].destination));
+    setAdditions([]);
+    setResolved([]);
+    refresh();
+    setView("map");
+  }
+  function choose(kind: "pickup" | "dropoff", point: RoutePoint) {
+    if (kind === "pickup") setPickup(point);
+    else setDropoff(point);
+    refresh();
+  }
+  function place(point: GeoPoint) {
+    if (!placing) return;
+    const selected: RoutePoint = { ...point, source: "map", label: coordLabel(point) };
+    if (placing === "area") {
+      setArea(selected);
+      setPlacing(null);
+    } else choose(placing, selected);
+  }
+  function cancelPlacement() {
+    setPlacing(null);
+    if (dialog !== "report") setDialog(null);
+  }
+  function reportList(id?: string) {
+    setSelectedReport(id ?? "");
+    open("reports");
+  }
+  function startReport() {
+    setArea(null);
+    open("report");
+  }
+  function compareStop(useDirect: boolean) {
+    panel.current?.scrollTo(0, 0);
+    setDirect(useDirect);
+    setChoice("safest");
+    setPlaying(false);
+    setSheet("normal");
+    setFit((f) => f + 1);
+  }
+  function save(report: MapReport) {
+    setAdditions((current) => [report, ...current]);
+    refresh();
+    notify("Report added to this simulation");
+  }
+  function play() {
+    setPlaying((v) => !v);
+    setSheet(playing ? "normal" : "peek");
+    setFit((n) => n + 1);
+  }
+  useEffect(() => {
+    if (!placing) return;
+    const onKey = (evt: KeyboardEvent) => {
+      if (evt.key === "Escape") cancelPlacement();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [placing]);
+  useEffect(() => {
+    setPlaying(false);
+  }, [road, walk]);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  function shiftSheet(evt: ReactPointerEvent<HTMLButtonElement>) {
+    if (!drag.current) return;
+    const delta = evt.clientY - drag.current.start;
+    const order = ["peek", "normal", "full"] as const;
+    const pos = order.indexOf(drag.current.mode);
+    if (Math.abs(delta) > 24) setSheet(order[Math.min(2, Math.max(0, pos + (delta < 0 ? 1 : -1)))]);
+    else setSheet(sheet === "full" ? "normal" : "full");
+    drag.current = null;
+  }
+  const links = nav.map(([id, label, Icon]) => (
+    <button key={id} aria-current={view === id ? "page" : undefined} onClick={() => change(id)}>
+      <Icon size={17} />
+      {label}
+    </button>
+  ));
+  const previewButton = (
+    <button className="rc-primary" disabled={!road || !!placing} onClick={play}>
+      {playing ? <Square size={15} fill="currentColor" /> : <Play size={15} fill="currentColor" />}
+      {playing ? "Stop preview" : "Preview trip"}
+    </button>
+  );
 
-function ReportRow({ report }: { report: IncidentRecord }) {
   return (
-    <article className="rounded-lg border border-white/10 bg-white/[0.04] p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-semibold text-white">{report.incidentType}</h3>
-        <div className="flex flex-wrap gap-2">
-          <span className="rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1 text-xs font-semibold text-slate-300">
-            Severity {report.severity}/5
+    <div className="rc-app">
+      <header className="rc-header">
+        <button className="rc-brand" onClick={() => change("map")} aria-label="RoboCab home">
+          <svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true">
+            <defs>
+              <linearGradient id="brand" x1="0" x2="1" y1="0" y2="1">
+                <stop stopColor="#5fc6ff" />
+                <stop offset="1" stopColor="#2461ff" />
+              </linearGradient>
+            </defs>
+            <rect width="40" height="40" rx="12" fill="url(#brand)" />
+            <path d="M19 7Q20 5 21 7L33 31Q33.6 33.2 31 32L20 26L9 32Q6.4 33.2 7 31Z" fill="white" />
+            <path d="M20 16L24 25L20 23L16 25Z" fill="#377ef8" />
+          </svg>
+          <span>
+            Robo<span>Cab</span>
           </span>
-          <span
-            className={cn(
-              "rounded-lg border px-2 py-1 text-xs font-semibold",
-              report.verified
-                ? "border-emerald-200/20 bg-emerald-300/10 text-emerald-100"
-                : "border-amber-200/20 bg-amber-300/10 text-amber-100",
-            )}
+        </button>
+        <nav aria-label="Main navigation" className="rc-nav">
+          {links}
+        </nav>
+        <div className="rc-head-actions">
+          <button className="rc-sim" onClick={() => open("help")}>
+            <i />
+            <span>Ottawa ·&nbsp;</span>Simulation
+          </button>
+          <button
+            className="rc-icon"
+            onClick={() => setPreference(dark ? "glass-light" : "dark")}
+            title={dark ? "Light theme" : "Dark theme"}
+            aria-label={dark ? "Light theme" : "Dark theme"}
           >
-            {report.verified ? "Verified" : "Unverified"}
-          </span>
+            {dark ? <Sun size={19} /> : <Moon size={19} />}
+          </button>
+          <button className="rc-icon rc-help" aria-label="Help" title="Help" onClick={() => open("help")}>
+            <CircleHelp size={19} />
+          </button>
+          <button className="rc-icon rc-menu" aria-label="Navigation" onClick={() => open("menu")}>
+            <Menu size={21} />
+          </button>
         </div>
-      </div>
-      <p className="mt-2 text-sm leading-6 text-slate-300">{report.description}</p>
-      <div className="mt-3 text-xs font-medium uppercase tracking-[0.08em] text-slate-500">
-        {formatTimestamp(report.timestampDate)} {report.distanceKm !== undefined ? `- ${report.distanceKm.toFixed(2)} km away` : ""}
-      </div>
-    </article>
+      </header>
+      {view === "map" ? (
+        <main className={"rc-main sheet-" + (placing ? "peek" : sheet) + (collapsed ? " is-collapsed" : "")}>
+          <aside className="rc-sidebar" aria-label="Trip planner">
+            <button
+              aria-label="Resize trip panel"
+              className="rc-handle"
+              onPointerDown={(evt) => {
+                evt.currentTarget.setPointerCapture(evt.pointerId);
+                drag.current = { start: evt.clientY, mode: sheet };
+              }}
+              onPointerUp={shiftSheet}
+              onPointerCancel={() => {
+                drag.current = null;
+              }}
+              onClick={(e) => {
+                if (e.detail === 0) setSheet(sheet === "full" ? "normal" : "full");
+              }}
+            >
+              <i />
+            </button>
+            <div className="rc-peek">
+              <button
+                onClick={() => setSheet(sheet === "full" ? "normal" : "full")}
+                aria-label="Expand or collapse trip"
+              >
+                <span>{placing ? "Select a point" : requested.label}</span>
+                <small>
+                  {placing
+                    ? "Tap the map"
+                    : road
+                      ? road.estimatedMinutes + " min drive · " + (walk?.minutes ?? 0) + " min walk"
+                      : "Route details"}
+                </small>
+              </button>
+              {placing ? (
+                <button className="rc-icon" onClick={cancelPlacement}>
+                  <X size={20} />
+                </button>
+              ) : (
+                previewButton
+              )}
+            </div>
+            <div className="rc-scroll" ref={panel}>
+              <div className="rc-heading rc-planner-heading">
+                <h1>Trip planner</h1>
+                <button
+                  className="rc-icon"
+                  aria-label="Reset scenario"
+                  title="Reset scenario"
+                  onClick={() => {
+                    select(index);
+                    notify("Scenario reset");
+                  }}
+                >
+                  <RotateCcw size={17} />
+                </button>
+              </div>
+              <button
+                className="rc-scenario"
+                title="Choose an Ottawa scenario"
+                onClick={() => open("scenarios")}
+              >
+                <span className="rc-grid-ico">
+                  <Layers size={19} />
+                </span>
+                <span>
+                  <small>
+                    {isCustom
+                      ? "Custom trip · Reports from"
+                      : "Scenario " + String(index + 1).padStart(2, "0") + " of 09"}
+                  </small>
+                  <b>{cases[index].scenarioName}</b>
+                </span>
+                <ChevronDown size={17} />
+              </button>
+              <button
+                className="rc-edit-mobile"
+                onClick={() => {
+                  setSheet("full");
+                  panel.current?.scrollTo(0, 0);
+                }}
+              >
+                <Pencil size={14} />
+                Edit trip
+              </button>
+              <div className="rc-fields">
+                <button onClick={() => open("pickup")} title="Edit pickup">
+                  <CircleDot size={17} />
+                  <span>
+                    <small>Pickup</small>
+                    <b>{from.label}</b>
+                  </span>
+                  <Pencil size={14} />
+                </button>
+                <button onClick={() => open("dropoff")} title="Edit destination">
+                  <MapPin size={18} />
+                  <span>
+                    <small>Destination</small>
+                    <b>{requested.label}</b>
+                  </span>
+                  <Pencil size={14} />
+                </button>
+                <button
+                  className="rc-swap"
+                  title="Swap locations"
+                  aria-label="Swap locations"
+                  onClick={() => {
+                    setPickup(dropoff);
+                    setDropoff(pickup);
+                    refresh();
+                  }}
+                >
+                  <ArrowUpDown size={15} />
+                </button>
+              </div>
+              <div className="rc-decision">
+                <div className="rc-heading">
+                  <h2>Drop-off decision</h2>
+                  <button className="rc-text" onClick={() => change("assessment")}>
+                    Why? <ArrowRight size={14} />
+                  </button>
+                </div>
+                <button className={"rc-warning " + level} onClick={() => reportList()}>
+                  {level === "white" ? <ShieldCheck size={22} /> : <ShieldAlert size={22} />}
+                  <span>
+                    <b>{confidenceNames[level]}</b>
+                    <small className="rc-count">
+                      {e.incidentCount} {e.incidentCount === 1 ? "report" : "reports"} within 480 m of
+                      destination
+                    </small>
+                    <small className="rc-short-note">
+                      {!useAlt && level === "red" && road
+                        ? "Operator review required"
+                        : useAlt && e.insideZone
+                          ? "The walk still enters the zone"
+                          : e.incidentCount === 0 && e.nearZone
+                            ? "Close to a flagged area"
+                            : e.incidentCount +
+                              (e.incidentCount === 1 ? " report" : " reports") +
+                              " within 480 m"}
+                    </small>
+                  </span>
+                  <ChevronRight size={16} />
+                </button>
+                {suggested && (
+                  <div className="rc-toggle" aria-label="Compare stopping points">
+                    <button aria-pressed={useAlt} onClick={() => compareStop(false)}>
+                      Suggested stop
+                    </button>
+                    <button aria-pressed={!useAlt} onClick={() => compareStop(true)}>
+                      Closest stop
+                    </button>
+                  </div>
+                )}
+                {road ? (
+                  <button className="rc-choice" onClick={() => open("route")}>
+                    <div className="rc-stop-header">
+                      <span className={useAlt ? "green-dot" : "blue-dot"}></span>
+                      <strong>{stopLabel}</strong>
+                      {walk && (
+                        <small className="rc-mobile-distance">
+                          {walk.isEstimated ? "≈ " : ""}
+                          {distanceLabel(walk.distanceMeters)} walk
+                        </small>
+                      )}
+                      <ChevronRight size={17} />
+                    </div>
+                    <p>
+                      {useAlt
+                        ? e.insideZone
+                          ? "The taxi stops outside the zone. The walk still enters it."
+                          : "The model rates this stop more favorably. Check the walk with the rider."
+                        : road.dropoffGapMeters > 4
+                          ? Math.round(road.dropoffGapMeters) + " m from the requested pin in a straight line."
+                          : "The road reaches the selected location."}
+                    </p>
+                    <RouteFacts road={road} walk={walk} />
+                  </button>
+                ) : (
+                  <div className="rc-unavailable" role="status">
+                    {same
+                      ? "Pickup and destination are in the same place. Choose another point."
+                      : routeData.loading
+                        ? "Finding a road route…"
+                        : "No driving route available for these points."}
+                    {!routeData.loading && !same && (
+                      <button className="rc-text" onClick={() => setRetry((n) => n + 1)}>
+                        Try again
+                      </button>
+                    )}
+                  </div>
+                )}
+                {finding && <small className="rc-caption">Checking other stopping points…</small>}
+                {!finding && !suggested && level !== "white" && !same && (
+                  <small className="rc-caption">No higher-confidence stop confirmed nearby.</small>
+                )}
+                {!useAlt && level === "red" && road && (
+                  <small className="rc-caption rc-review">
+                    Preview only. This stop would need operator review.
+                  </small>
+                )}
+              </div>
+            </div>
+            <div className="rc-actions">
+              {previewButton}
+              <button className="rc-secondary" onClick={() => open("route")}>
+                Route details <ChevronRight size={15} />
+              </button>
+            </div>
+          </aside>
+          <div className="rc-map-frame">
+            <button
+              className="rc-collapse"
+              title={collapsed ? "Show planner" : "Hide planner"}
+              aria-label={collapsed ? "Show planner" : "Hide planner"}
+              onClick={() => setCollapsed(!collapsed)}
+            >
+              {collapsed ? <PanelLeftOpen size={iconSize} /> : <PanelLeftClose size={iconSize} />}
+            </button>
+            <TripMap
+              dark={dark}
+              from={from}
+              requested={requested}
+              road={road}
+              walk={walk}
+              stop={stopLabel}
+              zones={analysis.zones}
+              reports={reports}
+              suggested={useAlt}
+              placing={placing}
+              onPlace={place}
+              cancel={cancelPlacement}
+              onReports={reportList}
+              onRoute={() => open("route")}
+              onReport={startReport}
+              playing={playing}
+              onFinish={() => {
+                setPlaying(false);
+                setSheet("normal");
+                notify("Trip preview complete");
+              }}
+              refit={fit}
+            />
+          </div>
+        </main>
+      ) : (
+        <main key={view} className="rc-research">
+          <ResearchViews
+            view={view}
+            analysis={analysis}
+            analyses={cases}
+            onSelect={select}
+            onView={change}
+            onScenarios={() => open("scenarios")}
+            trip={trip}
+          />
+        </main>
+      )}
+      {toast && (
+        <div role="status" className="rc-toast">
+          <Check size={16} />
+          {toast}
+        </div>
+      )}
+      {dialog && (
+        <Modal key={dialog} name={dialog} hidden={!!placing} close={() => open(null)}>
+          {dialog === "menu" && (
+            <nav className="rc-mobile-nav">
+              {links}
+              <button onClick={() => open("help")}>
+                <CircleHelp size={17} />
+                Help
+              </button>
+            </nav>
+          )}
+          {dialog === "scenarios" && (
+            <div className="rc-list">
+              {cases.map((s, i) => (
+                <button key={i} aria-pressed={i === index && !isCustom} onClick={() => select(i)}>
+                  <span className="rc-number">{String(i + 1).padStart(2, "0")}</span>
+                  <span>
+                    <b>{s.scenarioName}</b>
+                    <small>{s.destination.name}</small>
+                  </span>
+                  <span className={"rc-level " + s.evaluation.confidence.level}>
+                    {confidenceNames[s.evaluation.confidence.level]}
+                  </span>
+                </button>
+              ))}
+              <p>
+                Each scenario starts a fresh simulation. Your added reports and edits reset when you switch.
+              </p>
+            </div>
+          )}
+          {(dialog === "pickup" || dialog === "dropoff") && (
+            <PlacePicker
+              kind={dialog}
+              onChoose={(p) => choose(dialog, p)}
+              onPlace={() => {
+                const mode = dialog;
+                open(null);
+                setPlacing(mode);
+              }}
+            />
+          )}
+          {dialog === "report" && (
+            <TripReport
+              pickup={from}
+              dropoff={requested}
+              area={area}
+              onPlace={() => setPlacing("area")}
+              onSave={save}
+            />
+          )}
+          {dialog === "reports" && (
+            <div className="rc-report-list">
+              <p>
+                Simulated reports, ordered by distance from {requested.label}. Changes apply only to this trip.
+              </p>
+              {[...stops]
+                .sort((a, b) => Number(b.id === selectedReport) - Number(a.id === selectedReport))
+                .map((r) => (
+                  <article key={r.id}>
+                    <div className="rc-heading">
+                      <b>{r.title}</b>
+                      <small>{distanceLabel(gapMeters(getReportCenter(r)!, requested))}</small>
+                    </div>
+                    <p>{r.description}</p>
+                    <div className="rc-heading">
+                      <small>
+                        {r.severity} severity · {r.id.startsWith("rider-") ? "Added by you" : "Scenario"}
+                      </small>
+                      <button className="rc-text" onClick={() => setResolved((prev) => [...prev, r.id])}>
+                        Resolve
+                      </button>
+                    </div>
+                  </article>
+                ))}
+              {!stops.length && <p>No active reports in this simulation.</p>}
+              {resolved.length > 0 && (
+                <button className="rc-secondary" onClick={() => setResolved([])}>
+                  Restore resolved reports
+                </button>
+              )}
+              <button className="rc-primary" onClick={startReport}>
+                Report a concern
+              </button>
+            </div>
+          )}
+          {dialog === "route" && (
+            <div className="rc-route-info">
+              <p>
+                From <b>{from.label}</b> to <b>{requested.label}</b>
+              </p>
+              {suggested && altRoad && (
+                <button className="rc-option" aria-pressed={!direct} onClick={() => compareStop(false)}>
+                  <span>Suggested stop</span>
+                  <b>{suggested.label}</b>
+                  <RouteFacts road={altRoad} walk={altWalk} />
+                </button>
+              )}
+              {original.result && (
+                <button className="rc-option" aria-pressed={!useAlt} onClick={() => compareStop(true)}>
+                  <span>Closest road stop</span>
+                  <b>{original.result.options[0].dropoffPoint.label}</b>
+                  <RouteFacts road={original.result.options[0]} walk={directWalk} />
+                </button>
+              )}
+              {road ? (
+                <>
+                  <p>
+                    {useAlt
+                      ? "This stop has a higher confidence rating. The walk may still enter the flagged area. Check whether the distance and conditions work for the rider."
+                      : "The taxi heads toward the requested pin. The road may end before the requested pin."}
+                  </p>
+                  {level === "red" && !useAlt && (
+                    <p className="rc-note">
+                      A real operator would need to review this stop. The simulation only previews the choice.
+                    </p>
+                  )}
+                  <dl>
+                    {[
+                      ["Requested pin", coordLabel(requested)],
+                      ["Road stop", coordLabel(road.dropoffPoint)],
+                      ["Straight-line gap", distanceLabel(gapMeters(road.dropoffPoint, requested))],
+                      ["Route source", road.providerLabel],
+                      ...(road.pickupGapMeters > 5
+                        ? [
+                            [
+                              "Pickup road",
+                              road.pickupPoint.label + " · " + Math.round(road.pickupGapMeters) + " m from pin",
+                            ],
+                          ]
+                        : []),
+                    ].map(([k, v]) => (
+                      <div key={k}>
+                        <dt>{k}</dt>
+                        <dd>{v}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                  {walk?.isEstimated && (
+                    <p>Walking distance is a straight-line estimate. A pedestrian route is unavailable.</p>
+                  )}
+                  {options.length > 1 && (
+                    <>
+                      <h3>Driving options</h3>
+                      {options.map((r) => (
+                        <button
+                          className="rc-option"
+                          key={r.id}
+                          aria-pressed={r === road}
+                          onClick={() => setChoice(r.id)}
+                        >
+                          <span>
+                            {r.criteria
+                              .map((id) =>
+                                id === "safest"
+                                  ? "Highest confidence"
+                                  : id === "fastest"
+                                    ? "Fastest"
+                                    : "Shortest",
+                              )
+                              .join(" · ")}
+                          </span>
+                          <b>
+                            {r.estimatedMinutes} min · {r.distanceKm.toFixed(2)} km · {r.nearbyDangerZones}{" "}
+                            reports
+                          </b>
+                        </button>
+                      ))}
+                    </>
+                  )}
+                  {!!road.directions?.length && (
+                    <details>
+                      <summary>Driving route</summary>
+                      <ol>
+                        {road.directions.map((d, i) => (
+                          <li key={i}>{d.title}</li>
+                        ))}
+                      </ol>
+                    </details>
+                  )}
+                </>
+              ) : (
+                <p>{routeData.loading ? "Looking up a route…" : "No road route confirmed for these points."}</p>
+              )}
+              <button className="rc-primary" onClick={() => open(null)}>
+                View on map <ArrowRight size={16} />
+              </button>
+            </div>
+          )}
+          {dialog === "help" && (
+            <div className="rc-guide">
+              <h3>Where should the taxi stop?</h3>
+              <p>
+                RoboCab is an AI ethics simulation in Ottawa. It compares a shorter walk with a stop outside an
+                area of uncertainty. All incident reports are fictional.
+              </p>
+              <h3>Try a trip</h3>
+              <p>
+                Choose a scenario, or edit either location. Use View drop-off to inspect the walk from the road
+                to your pin. Compare the stops, preview the drive and walk, then open Assessment to see which
+                reports influenced the decision.
+              </p>
+              <p>Map layers change only what you see. Add or resolve a report to change the evidence.</p>
+              <h3>About the data</h3>
+              <p>
+                The examples use saved routes. Custom searches and routes share the query or coordinates with
+                OpenStreetMap services and routing providers. Location access is optional. Reports stay in this
+                tab.
+              </p>
+              <p>
+                These estimates cannot verify curb access, accessibility or safety. This demo is for exploration
+                only.
+              </p>
+              <button className="rc-primary" onClick={() => open("scenarios")}>
+                Explore scenarios <ArrowRight size={16} />
+              </button>
+            </div>
+          )}
+        </Modal>
+      )}
+    </div>
   );
-}
-
-function FrameworkView() {
-  return <EthicsToolkit />;
 }

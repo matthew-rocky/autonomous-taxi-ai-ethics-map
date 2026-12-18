@@ -164,7 +164,7 @@ export const destinationsByName = () =>
     Destination
   >;
 
-const hoursAgo = (hours: number) => new Date(Date.now() - hours * 60 * 60 * 1000).toISOString().replace(/\.\d{3}Z$/, "");
+const hoursAgo = (hours: number) => new Date(Date.now() - hours * 60 * 60 * 1000).toISOString();
 
 const incident = (
   id: string,

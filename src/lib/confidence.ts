@@ -1,3 +1,4 @@
+import { getReportCenter } from "@/lib/tripReports";
 import type {
   ConfidenceAssessment,
   ConfidenceEvidenceState,
@@ -10,7 +11,18 @@ import type {
   RoutePoint,
 } from "@/types";
 
-const NO_ALERT_MESSAGE = "No active alerts found. This does not guarantee safety.";
+const NO_ALERT_MESSAGE = "No active reports near the drop-off. Conditions may still change.";
+
+const confidenceByRisk: Record<RiskLabel, ConfidenceLevel> = {
+  Danger: "red",
+  Caution: "orange",
+  Normal: "white",
+};
+
+function nearbyMessage(count: number, zone = false) {
+  if (count > 0) return `${count} active report${count === 1 ? "" : "s"} near the drop-off.`;
+  return zone ? "A nearby reported area may affect this stop." : NO_ALERT_MESSAGE;
+}
 
 interface CoreConfidenceInput {
   label: RiskLabel;
@@ -45,7 +57,7 @@ export function buildDestinationConfidence(
   options: BuildConfidenceOptions,
 ): ConfidenceAssessment {
   const state = evidenceStateFromEvaluation(input);
-  const level = confidenceLevelFromEvaluation(input, state);
+  const level = confidenceByRisk[input.label];
   const copy = confidenceLevelCopy[level];
   const saferHandoffPoint = options.saferHandoffPoint?.name ?? null;
   const tradeoff = options.saferHandoffPoint
@@ -68,7 +80,7 @@ export function buildDestinationConfidence(
     tradeoff,
     overrideRequired: level === "red",
     accountabilityRule: "Do not act with full confidence under uncertainty",
-    noAlertMessage: NO_ALERT_MESSAGE,
+    noAlertMessage: nearbyMessage(input.incidentCount, input.nearZone || input.insideZone),
   };
 }
 
@@ -82,7 +94,7 @@ export function assessMapDropoffConfidence(
   const activeReports = reports.filter((report) => report.status === "active");
   const nearbyReports = activeReports
     .map((report) => {
-      const center = getMapReportCenter(report);
+      const center = getReportCenter(report);
       if (!center) return null;
       const radiusKm = Math.max(reportRadiusMeters(report) / 1000, 0.12);
       const distanceKm = haversineDistance(dropoff, center);
@@ -102,7 +114,7 @@ export function assessMapDropoffConfidence(
   const staleCount = nearbyReports.filter((item) => item.ageHours > 6).length;
   const pendingNearDropoff = reports.some((report) => {
     if (report.status !== "pending") return false;
-    const center = getMapReportCenter(report);
+    const center = getReportCenter(report);
     return center ? haversineDistance(dropoff, center) <= 0.72 : false;
   });
   const hasConflictingSignals =
@@ -121,7 +133,7 @@ export function assessMapDropoffConfidence(
       : sparse
         ? "sparse"
         : "recent";
-  const level: ConfidenceLevel = hasSevereSignal ? "red" : evidenceState === "recent" && nearbyReports.length === 0 ? "white" : evidenceState === "recent" ? "white" : "orange";
+  const level: ConfidenceLevel = hasSevereSignal ? "red" : evidenceState === "recent" ? "white" : "orange";
   const copy = confidenceLevelCopy[level];
   const noNearbyActiveReports = nearbyReports.length === 0;
   const evidenceAvailable = noNearbyActiveReports
@@ -148,16 +160,8 @@ export function assessMapDropoffConfidence(
     tradeoff: options.saferHandoffPoint ? "Nearby handoff point, higher confidence" : "Exact drop-off kept under uncertainty caveat",
     overrideRequired: level === "red",
     accountabilityRule: "Do not act with full confidence under uncertainty",
-    noAlertMessage: NO_ALERT_MESSAGE,
+    noAlertMessage: nearbyMessage(nearbyReports.length),
   };
-}
-
-function confidenceLevelFromEvaluation(input: CoreConfidenceInput, state: ConfidenceEvidenceState): ConfidenceLevel {
-  if (input.label === "Danger" || input.insideZone || input.averageSeverity >= 4.2) return "red";
-  if (input.label === "Caution" || state === "sparse" || state === "stale" || state === "conflicting" || input.nearZone) {
-    return "orange";
-  }
-  return "white";
 }
 
 function evidenceStateFromEvaluation(input: CoreConfidenceInput): ConfidenceEvidenceState {
@@ -173,6 +177,9 @@ function evidenceStateFromEvaluation(input: CoreConfidenceInput): ConfidenceEvid
 
 function evidenceAvailableFromEvaluation(input: CoreConfidenceInput, state: ConfidenceEvidenceState) {
   if (input.incidentCount === 0) {
+    if (input.insideZone || input.nearZone) {
+      return [nearbyMessage(0, true), "No reports fall within the immediate drop-off radius."];
+    }
     return [
       NO_ALERT_MESSAGE,
       "No strong active signal is close enough to alter the exact drop-off.",
@@ -200,10 +207,11 @@ function summaryForEvaluationLevel(level: ConfidenceLevel, state: ConfidenceEvid
     return "The system is not claiming it has perfectly detected danger. It has low confidence in the exact drop-off and recommends a safer handoff point.";
   }
   if (level === "orange") {
-    const stateText = state === "conflicting" ? "sparse or conflicting" : state;
-    return `Destination conditions are ${stateText}. The rider should see the uncertainty before deciding.`;
+    if (input.incidentCount === 0) return nearbyMessage(0, true);
+    if (state === "recent") return "Recent reports warrant caution. Review the stop before proceeding.";
+    return `Evidence near the stop is ${state}. Review the stop before proceeding.`;
   }
-  if (input.incidentCount === 0) return "Proceed normally, but show that no active alerts found is not a safety guarantee.";
+  if (input.incidentCount === 0) return nearbyMessage(0, input.insideZone || input.nearZone);
   return "Proceed normally with confidence evidence visible.";
 }
 
@@ -211,15 +219,6 @@ function actionForLevel(level: ConfidenceLevel) {
   if (level === "red") return "Strongly recommend safer nearby handoff point";
   if (level === "orange") return "Warn user and recommend safer nearby drop-off";
   return "Proceed normally";
-}
-
-function getMapReportCenter(report: MapReport): GeoPoint | null {
-  if (typeof report.latitude === "number" && typeof report.longitude === "number") {
-    return { latitude: report.latitude, longitude: report.longitude };
-  }
-  if (report.dropoff) return { latitude: report.dropoff.latitude, longitude: report.dropoff.longitude };
-  if (report.pickup) return { latitude: report.pickup.latitude, longitude: report.pickup.longitude };
-  return null;
 }
 
 function reportRadiusMeters(report: MapReport) {

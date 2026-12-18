@@ -1,4 +1,18 @@
-import { snapPointToNearestRoad, hasRoadRouteBetween, type RoadSnapResult } from "@/lib/roadSnapping";
+import {
+  buildRiskZones,
+  evaluateLocation,
+  MAX_SAFE_DROPOFF_DISTANCE_KM,
+  RISK_RADIUS_KM,
+} from "@/lib/ethicsEngine";
+import {
+  gapMeters,
+  MAX_ROAD_GAP_METERS,
+  OSRM_BASE,
+  OSRM_DISABLED,
+  validPoint,
+  withRoutingDeadline,
+} from "@/lib/routing";
+import { reportToIncident } from "@/lib/tripReports";
 import { getDangerRadius, getReportCenter } from "@/lib/reportUtils";
 import type { GeoPoint, MapReport, ReportSeverity, RoutePoint } from "@/types";
 
@@ -46,21 +60,11 @@ interface SafeRoadCandidate {
   score: number;
 }
 
-const MAX_PREFERRED_DISTANCE_KM = 0.8;
-const MAX_FALLBACK_DISTANCE_KM = 1.2;
 const MAX_SNAP_DISTANCE_METERS = 150;
 const OUTSIDE_ZONE_EXTRA_KM = 0.025;
 
 export function haversineDistance(start: GeoPoint, end: GeoPoint) {
-  const radiusKm = 6371;
-  const latDelta = toRadians(end.latitude - start.latitude);
-  const lonDelta = toRadians(end.longitude - start.longitude);
-  const startLat = toRadians(start.latitude);
-  const endLat = toRadians(end.latitude);
-  const a =
-    Math.sin(latDelta / 2) ** 2 +
-    Math.cos(startLat) * Math.cos(endLat) * Math.sin(lonDelta / 2) ** 2;
-  return radiusKm * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return gapMeters(start, end) / 1000;
 }
 
 export function destinationPoint(start: GeoPoint, bearingDegrees: number, distanceKm: number): GeoPoint {
@@ -111,7 +115,7 @@ export function getNearestDangerZone(point: GeoPoint, reports: MapReport[]): Dan
       const radiusKm = getDangerRadius(report) / 1000;
       const safetyBufferKm = getSafetyBufferKm(report.severity);
       const distanceKm = haversineDistance(point, center);
-      if (distanceKm >= radiusKm + safetyBufferKm) return null;
+      if (distanceKm > Math.max(radiusKm + safetyBufferKm, RISK_RADIUS_KM)) return null;
       return {
         report,
         center,
@@ -141,7 +145,7 @@ export function calculateSafePointOutsideZone(point: RoutePoint, report: MapRepo
 
   return {
     ...safePoint,
-    label: `Safer point near ${shortLocationLabel(point.label)}`,
+    label: `Alternative near ${shortLocationLabel(point.label)}`,
     source: "manual",
   };
 }
@@ -151,15 +155,23 @@ export async function getSafePickupDropoffSuggestions(
   dropoff: RoutePoint | null,
   reports: MapReport[],
   signal?: AbortSignal,
+  only?: SafePointSuggestion["type"],
 ): Promise<SafePointSuggestionResult> {
+  if (signal?.aborted) throw new DOMException("Trip changed", "AbortError");
+  if (!pickup || !dropoff) return { suggestions: [], warnings: [] };
   const results = await Promise.all([
-    createSuggestion("pickup", pickup, dropoff, reports, signal),
-    createSuggestion("dropoff", dropoff, pickup, reports, signal),
+    only === "dropoff" ? null : createSuggestion("pickup", pickup, dropoff, reports, signal),
+    only === "pickup" ? null : createSuggestion("dropoff", dropoff, pickup, reports, signal),
   ]);
 
   return {
-    suggestions: results.filter((result): result is SafePointSuggestion => result !== null && "point" in result),
-    warnings: results.filter((result): result is SafePointSuggestionWarning => result !== null && "reason" in result && !("point" in result)),
+    suggestions: results.filter(
+      (result): result is SafePointSuggestion => result !== null && "point" in result,
+    ),
+    warnings: results.filter(
+      (result): result is SafePointSuggestionWarning =>
+        result !== null && "reason" in result && !("point" in result),
+    ),
   };
 }
 
@@ -184,10 +196,56 @@ export function generateSafePointCandidates(point: RoutePoint, dangerZone: Dange
   ]);
   const distancesKm = [
     dangerZone.radiusKm + dangerZone.safetyBufferKm + OUTSIDE_ZONE_EXTRA_KM,
-    dangerZone.radiusKm + dangerZone.safetyBufferKm + 0.075,
+    Math.max(RISK_RADIUS_KM + 0.075, dangerZone.radiusKm + dangerZone.safetyBufferKm + 0.12),
   ];
 
-  return distancesKm.flatMap((distanceKm) => bearings.map((bearing) => destinationPoint(dangerZone.center, bearing, distanceKm)));
+  return distancesKm.flatMap((distanceKm) =>
+    bearings.map((bearing) => destinationPoint(dangerZone.center, bearing, distanceKm)),
+  );
+}
+
+interface Waypoint {
+  location: [number, number];
+  name?: string;
+}
+
+interface DriveTable {
+  code: string;
+  sources: Waypoint[];
+  destinations: Waypoint[];
+  durations: (number | null)[][];
+}
+
+function readWaypoint(waypoint: Waypoint | undefined): GeoPoint | null {
+  if (!waypoint?.location) return null;
+  const [longitude, latitude] = waypoint.location;
+  const point = { latitude, longitude };
+  return validPoint(point) ? point : null;
+}
+
+// One matrix query supplies road positions AND directional access for the full set of candidates.
+// Row zero starts at the pickup for drop-offs. Column zero ends at the destination for pickups.
+async function loadDriveTable(
+  type: SafePointSuggestion["type"],
+  partner: RoutePoint,
+  candidates: GeoPoint[],
+  signal?: AbortSignal,
+) {
+  if (OSRM_DISABLED) return null;
+  const coordinates = [partner, ...candidates]
+    .map((point) => point.longitude.toFixed(6) + "," + point.latitude.toFixed(6))
+    .join(";");
+  const direction = type === "dropoff" ? "sources=0" : "destinations=0";
+  const url = OSRM_BASE + "/table/v1/driving/" + coordinates + "?" + direction + "&generate_hints=false";
+  return withRoutingDeadline(signal, async (child) => {
+    const response = await fetch(url, { signal: child });
+    if (!response.ok) return null;
+    const table: DriveTable = await response.json();
+    if (table.code !== "Ok" || !table.sources || !table.destinations || !table.durations) return null;
+    const fixedPoint = readWaypoint(type === "dropoff" ? table.sources[0] : table.destinations[0]);
+    if (!fixedPoint || gapMeters(fixedPoint, partner) > MAX_ROAD_GAP_METERS) return null;
+    return table;
+  });
 }
 
 export async function findBestSafeRoadPoint(
@@ -198,55 +256,59 @@ export async function findBestSafeRoadPoint(
   reports: MapReport[],
   signal?: AbortSignal,
 ) {
-  const candidates = generateSafePointCandidates(originalPoint, dangerZone);
+  if (!partnerPoint || !validPoint(partnerPoint) || !validPoint(originalPoint)) return null;
+  const incidents = reports
+    .filter((report) => report.status === "active" && getReportCenter(report))
+    .map(reportToIncident);
+  const zones = buildRiskZones(incidents);
+  const levelRank = { Normal: 0, Caution: 1, Danger: 2 };
+  const rank = (point: GeoPoint) =>
+    levelRank[evaluateLocation(point.latitude, point.longitude, incidents, zones).label];
+  const requestedRank = rank(originalPoint);
+  if (!requestedRank) return null;
+  const candidates = generateSafePointCandidates(originalPoint, dangerZone).filter(
+    (point) =>
+      haversineDistance(point, originalPoint) <= MAX_SAFE_DROPOFF_DISTANCE_KM + MAX_SNAP_DISTANCE_METERS / 1000,
+  );
+  if (!candidates.length) return null;
+  const table = await loadDriveTable(type, partnerPoint, candidates, signal);
+  if (!table) return null;
+
   const validCandidates: SafeRoadCandidate[] = [];
-
-  for (const candidate of candidates) {
-    if (signal?.aborted) throw new DOMException("Safe point search aborted.", "AbortError");
-    const snapped = await snapCandidate(candidate, signal);
-    if (!snapped || snapped.distanceMeters > MAX_SNAP_DISTANCE_METERS) continue;
-
-    const snappedPoint: GeoPoint = { latitude: snapped.latitude, longitude: snapped.longitude };
-    const distanceToZoneCenterKm = haversineDistance(snappedPoint, dangerZone.center);
+  candidates.forEach((candidate, index) => {
+    const row = type === "dropoff" ? 0 : index + 1;
+    const column = type === "dropoff" ? index + 1 : 0;
+    const seconds = table.durations[row]?.[column];
+    if (seconds == null || !Number.isFinite(seconds) || seconds <= 0) return;
+    const road = type === "dropoff" ? table.destinations[column] : table.sources[row];
+    const snappedPoint = readWaypoint(road);
+    if (!snappedPoint) return;
+    const snappedDistanceMeters = gapMeters(candidate, snappedPoint);
+    if (snappedDistanceMeters > MAX_SNAP_DISTANCE_METERS) return;
     const distanceAwayKm = haversineDistance(originalPoint, snappedPoint);
-    const candidateDistanceKm = haversineDistance(candidate, snappedPoint);
+    if (distanceAwayKm > MAX_SAFE_DROPOFF_DISTANCE_KM || distanceAwayKm < 0.01) return;
+    if (!validateRoadAccessibleSafePoint(snappedPoint, dangerZone, reports)) return;
 
-    if (!validateRoadAccessibleSafePoint(snappedPoint, dangerZone, reports)) continue;
-    if (distanceAwayKm > MAX_FALLBACK_DISTANCE_KM) continue;
-
+    // Re-evaluate the actual street with the same evidence used in the assessment.
+    const candidateRank = rank(snappedPoint);
+    if (candidateRank >= requestedRank) return;
     validCandidates.push({
-      point: {
-        latitude: snapped.latitude,
-        longitude: snapped.longitude,
-        label: roadSuggestionLabel(type, originalPoint, snapped),
-        source: "manual",
-      },
-      snappedDistanceMeters: snapped.distanceMeters,
-      candidateDistanceKm,
+      point: { ...snappedPoint, label: road.name?.trim() || "Nearby road", source: "manual" },
+      snappedDistanceMeters,
+      candidateDistanceKm: snappedDistanceMeters / 1000,
       distanceAwayKm,
-      distanceToZoneCenterKm,
-      score: scoreCandidate(distanceAwayKm, snapped.distanceMeters, candidateDistanceKm),
+      distanceToZoneCenterKm: haversineDistance(snappedPoint, dangerZone.center),
+      score: candidateRank * 2000 + distanceAwayKm * 1000 + snappedDistanceMeters,
     });
-  }
-
-  const sortedCandidates = validCandidates
-    .sort((a, b) => a.score - b.score);
-  const preferredCandidates = sortedCandidates.filter((candidate) => candidate.distanceAwayKm <= MAX_PREFERRED_DISTANCE_KM);
-  const viableCandidates = preferredCandidates.length ? preferredCandidates : sortedCandidates;
-
-  for (const candidate of viableCandidates.slice(0, 6)) {
-    if (!partnerPoint) return candidate;
-    const roadRouteValid = await hasRoadRouteBetween(candidate.point, partnerPoint, signal).catch((error) => {
-      if (error instanceof DOMException && error.name === "AbortError") throw error;
-      return false;
-    });
-    if (roadRouteValid) return candidate;
-  }
-
-  return partnerPoint ? null : viableCandidates[0] ?? null;
+  });
+  return validCandidates.sort((a, b) => a.score - b.score)[0] ?? null;
 }
 
-export function validateRoadAccessibleSafePoint(point: GeoPoint, dangerZone: DangerZoneMatch, reports: MapReport[]) {
+export function validateRoadAccessibleSafePoint(
+  point: GeoPoint,
+  dangerZone: DangerZoneMatch,
+  reports: MapReport[],
+) {
   const minimumDistanceKm = dangerZone.radiusKm + dangerZone.safetyBufferKm;
   if (haversineDistance(point, dangerZone.center) <= minimumDistanceKm) return false;
   return !isPointInsideAnyDangerZone(point, reports, dangerZone.report.id);
@@ -269,7 +331,7 @@ async function createSuggestion(
       id: `${type}-${dangerZone.report.id}-warning`,
       type,
       riskReport: dangerZone.report,
-      reason: "No nearby higher-confidence road-accessible point found. Try choosing a different pickup/drop-off location.",
+      reason: "Could not confirm a nearby road with higher confidence. Check the map or choose another point.",
     } satisfies SafePointSuggestionWarning;
   }
 
@@ -291,25 +353,6 @@ async function createSuggestion(
     insideZone: dangerZone.insideZone,
     reason: `Original ${endpointLabel(type)} is ${dangerZone.insideZone ? "inside" : "too close to"} a ${severityLabel} area.`,
   } satisfies SafePointSuggestion;
-}
-
-async function snapCandidate(candidate: GeoPoint, signal?: AbortSignal) {
-  try {
-    return await snapPointToNearestRoad(candidate, signal);
-  } catch (error) {
-    if (error instanceof DOMException && error.name === "AbortError") throw error;
-    return null;
-  }
-}
-
-function roadSuggestionLabel(type: SafePointSuggestion["type"], originalPoint: RoutePoint, snapped: RoadSnapResult) {
-  const roadName = snapped.name && snapped.name.trim() ? snapped.name.trim() : "nearby road";
-  return `Safer ${endpointLabel(type)} near ${roadName} (${shortLocationLabel(originalPoint.label)})`;
-}
-
-function scoreCandidate(distanceAwayKm: number, snappedDistanceMeters: number, candidateDistanceKm: number) {
-  const distancePenalty = distanceAwayKm > MAX_PREFERRED_DISTANCE_KM ? 3000 : 0;
-  return distanceAwayKm * 1000 + snappedDistanceMeters * 2 + candidateDistanceKm * 650 + distancePenalty;
 }
 
 function endpointLabel(type: SafePointSuggestion["type"]) {

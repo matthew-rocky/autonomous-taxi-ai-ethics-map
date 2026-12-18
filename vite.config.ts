@@ -11,8 +11,7 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks: {
-          charts: ["recharts"],
-          motion: ["framer-motion"],
+          map: ["leaflet", "react-leaflet"],
           vendor: ["react", "react-dom"],
         },
       },

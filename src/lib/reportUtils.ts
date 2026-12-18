@@ -1,4 +1,5 @@
 import { haversineKm } from "@/lib/ethicsEngine";
+import { getReportCenter } from "@/lib/tripReports";
 import type {
   GeoPoint,
   MapFiltersState,
@@ -13,18 +14,7 @@ import type {
 
 export const getReportKind = (report: MapReport): ReportKind => report.kind ?? "area";
 
-export const getReportCenter = (report: MapReport): GeoPoint | null => {
-  if (typeof report.latitude === "number" && typeof report.longitude === "number") {
-    return { latitude: report.latitude, longitude: report.longitude };
-  }
-  if (report.kind === "route" && report.dropoff) {
-    return { latitude: report.dropoff.latitude, longitude: report.dropoff.longitude };
-  }
-  if (report.pickup) {
-    return { latitude: report.pickup.latitude, longitude: report.pickup.longitude };
-  }
-  return null;
-};
+export { getReportCenter };
 
 export const getDangerRadius = (input: ReportSeverity | MapReport) => {
   if (typeof input !== "string" && input.radiusMeters) return input.radiusMeters;
@@ -180,6 +170,7 @@ export const createRouteReport = ({
   notes: string;
 }): MapReport => {
   const severity = urgencyToSeverity(urgency, issueType);
+  const center = issueType === "Pickup issue" ? pickup : dropoff;
   return {
     id: `route-${Date.now()}`,
     kind: "route",
@@ -201,8 +192,8 @@ export const createRouteReport = ({
       longitude: dropoff.longitude,
       address: dropoff.label,
     },
-    latitude: dropoff.latitude,
-    longitude: dropoff.longitude,
+    latitude: center.latitude,
+    longitude: center.longitude,
     radiusMeters: getDangerRadius(severity),
   };
 };
