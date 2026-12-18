@@ -69,114 +69,163 @@ type Region = Awaited<ReturnType<typeof loadRegion>>;
 let regionPromise: Promise<Region> | undefined;
 
 const night = {
-  land: "#142236",
-  water: "#0a385b",
-  green: "#143d3b",
-  urban: "#1b2b42",
-  buildings: "#22334b",
-  roads: ["#263b51", "#35485e", "#394c64", "#405671", "#4b6380", "#526985"],
-  street: "#98aec8",
-  district: "#adbed3",
-  river: "#659ac5",
-  park: "#86c7b4",
+  land: "#0d192c",
+  urban: "#12213a",
+  buildings: "#1a2c46",
+  roof: "#2b405a",
+  green: "#0e3c39",
+  water: "#073459",
+  shoreline: "#227296",
+  roads: ["#2c4257", "#2b415b", "#344c68", "#3c5877", "#496786", "#567c9e"],
+  edges: ["", "#3c536e", "#455f7b", "#51708f", "#6787a4", "#85a9c5"],
+  casing: "#081526",
+  highway: "#85a7c8",
+  street: "#9aafc8",
+  arterial: "#bccde2",
+  district: "#b8cae1",
+  river: "#70b8e4",
+  landmark: "#bdb9fb",
+  station: "#86cfef",
+  park: "#74d7b3",
+  halo: "#091628",
 };
 const day = {
-  land: "#e9edf2",
-  water: "#addbf5",
-  green: "#c3e3d6",
-  urban: "#e2e7ee",
-  buildings: "#d4dce6",
-  roads: ["#ccd5e0", "#fafcff", "#fff", "#fff", "#fff", "#fffdf3"],
-  street: "#657389",
-  district: "#505e73",
-  river: "#3c799b",
-  park: "#39806a",
+  land: "#f0f2f6",
+  urban: "#e7edf4",
+  buildings: "#dce4ee",
+  roof: "#c8d4e0",
+  green: "#bce8d1",
+  water: "#a2d7f6",
+  shoreline: "#72bde9",
+  roads: ["#d0dbe5", "#fff", "#fff", "#fff", "#fffcf5", "#ffedbf"],
+  edges: ["", "#fff", "#fff", "#fff", "#fff5de", "#f8d68d"],
+  casing: "#c2cfdd",
+  highway: "#eec16b",
+  street: "#637287",
+  arterial: "#485973",
+  district: "#536681",
+  river: "#296c9e",
+  landmark: "#6c56a6",
+  station: "#16759e",
+  park: "#1a7c5c",
+  halo: "#f8fbff",
 };
 
 type Palette = typeof night;
-type Name = { x: number; y: number; angle: number; text: string; color: string; font: string; halo: string };
+const icons = {
+  landmark: new Path2D("M-5 -2L0 -5L5 -2ZM-3.5 0V2M0 0V2M3.5 0V2M-5 4H5"),
+  park: new Path2D("M0 -5L-3 -1H-1.7L-4 2H4L1.7 -1H3ZM0 2V4.8"),
+  station: new Path2D("M-3 2V-4H3V2ZM-3 -1H3M-1.5 2L-3.5 4M1.5 2L3.5 4"),
+};
+type SymbolKind = keyof typeof icons;
 
-// Make placement independent of the viewport to avoid popping while panning.
-function layout(ctx: CanvasRenderingContext2D, zoom: number, scale: number, colors: Palette, region?: Region) {
+// Points from the same OpenStreetMap extract, in the paths' coordinate space.
+// The route's interactive pins already identify the museum and the Arts Centre.
+const places: [number, number, number, SymbolKind, string][] = [
+  [13.4, 5844, 4784, "landmark", "Parliament Hill"],
+  [13.7, 4957, 4017, "landmark", "Museum of History"],
+  [14, 5864, 4066, "landmark", "National Gallery"],
+  [14, 5032, 3067, "park", "Jacques Cartier Park"],
+  [14, 7396, 5256, "station", "uOttawa"],
+  [14.2, 3786, 5380, "park", "Chaudière Falls"],
+  [14.2, 5330, 5472, "station", "Lyon"],
+  [14.3, 7411, 3519, "park", "Jules Morin Park"],
+  [14.3, 6024, 4372, "park", "Major’s Hill Park"],
+  [14.5, 4732, 4280, "landmark", "Gatineau City Hall"],
+  [14.5, 3522, 2850, "park", "Parc de l’Île"],
+  [14.5, 3450, 4592, "landmark", "Théâtre de l’Île"],
+  [14.5, 6862, 5757, "park", "Minto Park"],
+  [15, 5838, 5160, "station", "Parliament"],
+  [15, 6549, 4492, "station", "Rideau"],
+  [15, 6660, 5224, "landmark", "Ottawa City Hall"],
+  [15, 5822, 3810, "landmark", "Royal Canadian Mint"],
+  [15.3, 5256, 5074, "landmark", "Supreme Court"],
+  [15.5, 6122, 3536, "park", "Bingham Park"],
+  [15.5, 6536, 5016, "park", "Confederation Park"],
+];
+
+type Name = {
+  x: number;
+  y: number;
+  angle: number;
+  text: string;
+  color: string;
+  font: string;
+  halo: string;
+  tracking: number;
+  icon?: SymbolKind;
+};
+
+// Place labels in map space so they stay fixed during panning.
+function layout(
+  ctx: CanvasRenderingContext2D,
+  zoom: number,
+  scale: number,
+  colors: Palette,
+  region?: Region,
+) {
   const labels: Name[] = [];
   const occupied: { x: number; y: number; w: number; h: number }[] = [];
+  const family = '"Inter Variable", Inter, Arial, system-ui, sans-serif';
+  const size = Math.min(15, Math.max(12, 13 + zoom - 15));
   function place(
     x: number,
     y: number,
-    angle: number,
     text: string,
     color: string,
     font: string,
-    halo: string,
-    length = Infinity,
+    {
+      angle = 0,
+      length = Infinity,
+      halo = colors.halo,
+      tracking = 0,
+      icon,
+    }: {
+      angle?: number;
+      length?: number;
+      halo?: string;
+      tracking?: number;
+      icon?: SymbolKind;
+    } = {},
   ) {
+    x *= scale;
+    y *= scale;
     ctx.font = font;
-    const width = ctx.measureText(text).width;
-    if (width + 6 > length) return;
+    const width = ctx.measureText(text).width + text.length * tracking;
+    if (width + 6 > length * scale) return;
     const w = (Math.abs(Math.cos(angle)) * width) / 2 + 8;
-    const h = (Math.abs(Math.sin(angle)) * width) / 2 + 9;
+    const h = (Math.abs(Math.sin(angle)) * width) / 2 + (icon ? 20 : 9);
+    const center = y + (icon === "landmark" ? -8 : icon ? 8 : 0);
     if (
       occupied.some(
-        (other) => Math.abs(x - other.x) < w + other.w + 6 && Math.abs(y - other.y) < h + other.h + 5,
+        (other) => Math.abs(x - other.x) < w + other.w + 8 && Math.abs(center - other.y) < h + other.h + 6,
       )
     )
       return;
-    if (labels.some((other) => text === other.text && Math.hypot(x - other.x, y - other.y) < 320)) return;
-    occupied.push({ x, y, w, h });
-    labels.push({ x, y, angle, text, color, font, halo });
+    if (labels.some((other) => text === other.text && Math.hypot(x - other.x, y - other.y) < 360)) return;
+    occupied.push({ x, y: center, w, h });
+    labels.push({ x, y, angle, text, color, font, halo, tracking, icon });
   }
-  const size = Math.min(15, Math.max(12, 13 + zoom - 15));
-  place(
-    5300 * scale,
-    4507 * scale,
-    -0.42,
-    "Ottawa River",
-    colors.river,
-    `italic ${size + 2}px "Inter Variable", Inter, Georgia, system-ui, serif`,
-    colors.water,
-  );
+  place(5300, 4507, "Ottawa River", colors.river, `italic ${size + 2}px ${family}`, {
+    angle: -0.42,
+    halo: colors.water,
+    tracking: 1,
+  });
   if (zoom >= 14) {
-    place(
-      5670 * scale,
-      4853 * scale,
-      0,
-      "Parliament Hill",
-      colors.district,
-      `600 ${size}px "Inter Variable", Inter, Arial, system-ui, sans-serif`,
-      colors.land,
-    );
-    place(
-      6024 * scale,
-      4350 * scale,
-      0,
-      "Major’s Hill Park",
-      colors.park,
-      `500 ${size - 1}px "Inter Variable", Inter, Arial, system-ui, sans-serif`,
-      colors.green,
-    );
-    place(
-      7110 * scale,
-      5217 * scale,
-      0.55,
-      "Rideau Canal",
-      colors.river,
-      `italic ${size}px "Inter Variable", Inter, Georgia, system-ui, serif`,
-      colors.water,
-    );
+    place(7110, 5217, "Rideau Canal", colors.river, `italic ${size}px ${family}`, {
+      angle: 0.55,
+      halo: colors.water,
+      tracking: 0.45,
+    });
+  }
+  for (const [minZoom, x, y, icon, name] of places) {
+    if (zoom < minZoom) continue;
+    place(x, y, name, colors[icon], `580 ${size - 1}px ${family}`, { icon });
   }
   if (zoom <= 17) {
     for (const [x, y, name] of detail.districts as [number, number, string][]) {
-      // The main pickup and destination already have interactive labels.
       if (name === "LeBreton Flats" || name === "ByWard Market") continue;
-      place(
-        x * scale,
-        y * scale,
-        0,
-        name.toUpperCase(),
-        colors.district,
-        `600 ${size}px "Inter Variable", Inter, Arial, system-ui, sans-serif`,
-        colors.land,
-      );
+      place(x, y, name.toUpperCase(), colors.district, `650 ${size}px ${family}`, { tracking: 1.25 });
     }
   }
   for (const [rank, x, y, degrees, length, name] of detail.streets as [
@@ -188,45 +237,59 @@ function layout(ctx: CanvasRenderingContext2D, zoom: number, scale: number, colo
     string,
   ][]) {
     if (zoom < 14 && rank < 3) continue;
-    place(
-      x * scale,
-      y * scale,
-      (degrees * Math.PI) / 180,
-      name,
-      colors.street,
-      `500 ${size - (rank < 3 ? 2 : 1)}px "Inter Variable", Inter, Arial, system-ui, sans-serif`,
-      colors.land,
-      (length * scale) / 2,
-    );
+    const major = rank >= 3;
+    const font = `${major ? 550 : 480} ${size - (major ? 1 : 2)}px ${family}`;
+    place(x, y, name, major ? colors.arterial : colors.street, font, {
+      angle: (degrees * Math.PI) / 180,
+      length: length / 2,
+    });
   }
   if (region && zoom <= 17) {
     for (const [rank, x, y, name] of region.districts) {
       if (zoom < 11 && rank > 4) continue;
       const large = rank <= 3;
-      place(
-        x * scale,
-        y * scale,
-        0,
-        large ? name.toUpperCase() : name,
-        large ? colors.district : colors.street,
-        `${large ? 600 : 500} ${size - (large ? 0 : 1)}px "Inter Variable", Inter, Arial, system-ui, sans-serif`,
-        colors.land,
-      );
+      const font = `${large ? 650 : 500} ${size - (large ? 0 : 1)}px ${family}`;
+      place(x, y, large ? name.toUpperCase() : name, large ? colors.district : colors.street, font, {
+        tracking: large ? 1.25 : 0,
+      });
     }
     for (const [, x, y, degrees, length, name] of region.streets) {
-      place(
-        x * scale,
-        y * scale,
-        (degrees * Math.PI) / 180,
-        name,
-        colors.street,
-        `500 ${size - 1}px "Inter Variable", Inter, Arial, system-ui, sans-serif`,
-        colors.land,
-        length * scale,
-      );
+      place(x, y, name, colors.street, `500 ${size - 1}px ${family}`, {
+        angle: (degrees * Math.PI) / 180,
+        length,
+      });
     }
   }
   return labels;
+}
+
+function drawLabel(ctx: CanvasRenderingContext2D, label: Name) {
+  ctx.save();
+  ctx.translate(label.x, label.y);
+  ctx.rotate(label.angle);
+  if (label.icon) {
+    ctx.beginPath();
+    ctx.arc(0, 0, 8.2, 0, Math.PI * 2);
+    ctx.strokeStyle = label.halo;
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
+    ctx.fillStyle = label.color;
+    ctx.fill();
+    ctx.lineWidth = 1.35;
+    ctx.lineCap = "round";
+    ctx.stroke(icons[label.icon]);
+    ctx.translate(0, label.icon === "landmark" ? -18 : 18);
+  }
+  ctx.font = label.font;
+  ctx.letterSpacing = label.tracking + "px";
+  ctx.strokeStyle = label.halo;
+  ctx.lineWidth = label.tracking || label.icon ? 3.2 : 2.4;
+  ctx.fillStyle = label.color;
+  ctx.globalAlpha = 0.86;
+  ctx.strokeText(label.text, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.fillText(label.text, 0, 0);
+  ctx.restore();
 }
 
 class StreetMap extends L.Layer {
@@ -306,7 +369,10 @@ class StreetMap extends L.Layer {
     const size = map.getSize();
     const widthPx = size.x + 192,
       heightPx = size.y + 192;
-    const ratio = Math.max(1, Math.min(2, window.devicePixelRatio, 4096 / Math.max(widthPx, heightPx)));
+    const ratio = Math.max(
+      1,
+      Math.min(2, Math.max(1.5, window.devicePixelRatio), 4096 / Math.max(widthPx, heightPx)),
+    );
     const origin = map.getPixelBounds().min!.subtract([96, 96]);
     // Reuse the overscan during short drags. Leaflet may reset its pane
     // transform on a programmatic recenter, even if the zoom stays the same.
@@ -343,22 +409,49 @@ class StreetMap extends L.Layer {
     ctx.translate(-left, -top);
     ctx.save();
     ctx.scale(scale, scale);
-    for (const key of ["urban", "green", "water", "buildings"] as const) {
-      if (z < 14.3 && key === "buildings") continue;
+    ctx.lineCap = ctx.lineJoin = "round";
+    for (const key of ["urban", "green", "water"] as const) {
       ctx.fillStyle = colors[key];
-      if (region && key !== "buildings") ctx.fill(region[key], "evenodd");
+      if (region) ctx.fill(region[key], "evenodd");
       ctx.fill(paths[key], "evenodd");
     }
-    ctx.lineCap = ctx.lineJoin = "round";
-    const widths = [1, 2.55, 3.3, 4, 4.8, 5.5];
-    const width = Math.max(0.36, unit ** 0.72) / scale;
-    paths.roads.forEach((path, i) => {
-      if (i === 0 && z < 14.3) return;
-      ctx.strokeStyle = colors.roads[i];
-      ctx.lineWidth = widths[i] * width;
-      if (region) ctx.stroke(region.roads[i]);
-      ctx.stroke(path);
-    });
+    // Shore strokes are limited to the contiguous high-detail extract to
+    // avoid tracing the cut edge of the downtown and regional polygons.
+    if (!outside) {
+      ctx.strokeStyle = colors.shoreline;
+      ctx.globalAlpha = 0.23;
+      ctx.lineWidth = 4 / scale;
+      ctx.stroke(paths.water);
+      ctx.globalAlpha = 0.72;
+      ctx.lineWidth = 1 / scale;
+      ctx.stroke(paths.water);
+      ctx.globalAlpha = 1;
+    }
+    if (z >= 14) {
+      ctx.fillStyle = colors.buildings;
+      ctx.fill(paths.buildings, "evenodd");
+      ctx.strokeStyle = colors.roof;
+      ctx.lineWidth = 0.65 / scale;
+      ctx.stroke(paths.buildings);
+    }
+
+    // Stroke casings before fills to keep intersections open and connected.
+    // At a regional scale use single strokes to keep the fine grid readable.
+    const widths = [0.9, 2.35, 3.1, 4, 4.7, 5.4];
+    const width = Math.max(0.36, unit ** 0.72);
+    const road = (rank: number, color: string, thickness: number) => {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = thickness / scale;
+      if (region) ctx.stroke(region.roads[rank]);
+      ctx.stroke(paths.roads[rank]);
+    };
+    if (z >= 14) road(0, colors.roads[0], widths[0] * width);
+    if (z > 13.5) {
+      for (let i = 1; i <= 5; i++) road(i, colors.casing, widths[i] * width + 2.4);
+      for (let i = 1; i <= 5; i++) road(i, colors.edges[i], widths[i] * width + 1.1);
+    }
+    for (let i = 1; i <= 5; i++) road(i, colors.roads[i], widths[i] * width);
+    if (z >= 14) road(5, colors.highway, 0.75);
     ctx.restore();
     if (this.priorZoom !== z) {
       this.names = layout(ctx, z, scale, colors, this.region);
@@ -376,15 +469,7 @@ class StreetMap extends L.Layer {
         label.y > top + heightPx + 130
       )
         continue;
-      ctx.save();
-      ctx.translate(label.x, label.y);
-      ctx.rotate(label.angle);
-      ctx.font = label.font;
-      ctx.strokeStyle = label.halo;
-      ctx.fillStyle = label.color;
-      ctx.strokeText(label.text, 0, 0);
-      ctx.fillText(label.text, 0, 0);
-      ctx.restore();
+      drawLabel(ctx, label);
     }
   }
 }
@@ -460,9 +545,28 @@ export function OttawaBasemap({ dark }: { dark: boolean }) {
       container.classList.remove("ottawa-map", "ottawa-map-night");
     };
   }, [map, dark]);
-  return missing ? (
-    <div className="rc-map-warning" role="status">
-      Some street detail is unavailable
-    </div>
-  ) : null;
+  return (
+    <>
+      {dark && (
+        <svg width="0" height="0" aria-hidden="true" style={{ position: "absolute" }}>
+          <defs>
+            {/* Separate brightness from hue, then lift bright roads and dark
+                type while sending midtone blocks into the navy background. */}
+            <filter id="ottawa-night" colorInterpolationFilters="sRGB">
+              <feColorMatrix values=".87 .06 .07 0 0   1 -1 0 0 .5   0 -1 1 0 .5   0 0 0 1 0" />
+              <feComponentTransfer>
+                <feFuncR type="table" tableValues=".89 .8 .7 .6 .49 .4 .32 .23 .16 .1 .43" />
+              </feComponentTransfer>
+              <feColorMatrix values=".78 .56 -.11 0 -.27   .9 .37 -.45 0 .06   .98 .23 -.1 0 .025   0 0 0 1 0" />
+            </filter>
+          </defs>
+        </svg>
+      )}
+      {missing && (
+        <div className="rc-map-warning" role="status">
+          Some street detail is unavailable
+        </div>
+      )}
+    </>
+  );
 }

@@ -1,8 +1,8 @@
 .leaflet-container.ottawa-map {
-  background-color: #e9edf2;
+  background-color: #f0f2f6;
 }
 .leaflet-container.ottawa-map-night {
-  background-color: #142236;
+  background-color: #0d192c;
 }
 .ottawa-map .leaflet-bottom.leaflet-right {
   bottom: 0;
@@ -30,7 +30,7 @@
   color: inherit;
 }
 .ottawa-night-tile {
-  filter: invert(1) hue-rotate(180deg) saturate(0.65) contrast(0.88) brightness(1.15);
+  filter: url("#ottawa-night");
 }
 /* Leaflet gives every canvas a z-index of 100, even inside the tile pane.
    Keep the local drawing behind network tiles, including while zooming. */
@@ -42,7 +42,7 @@
 }
 
 .ottawa-day-tile {
-  filter: saturate(0.65);
+  filter: saturate(0.72) brightness(1.02);
 }
 .rc-map-warning {
   position: absolute;

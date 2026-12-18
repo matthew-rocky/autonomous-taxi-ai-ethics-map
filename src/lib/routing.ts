@@ -1,4 +1,6 @@
-import { haversineKm } from "@/lib/ethicsEngine";
+import { buildRiskZones, haversineKm } from "@/lib/ethicsEngine";
+import { detourCorridors, insideZone, measureZones } from "@/lib/avoidance";
+import { getReportCenter, reportToIncident } from "@/lib/tripReports";
 import {
   calculateRouteSafetyScore,
   getReportsNearRoute,
@@ -6,7 +8,7 @@ import {
   type EstimatedRouteOption,
   type RouteOptionSource,
 } from "@/lib/routeRisk";
-import type { GeoPoint, MapReport, RoutePoint } from "@/types";
+import type { GeoPoint, MapReport, RiskZone, RoutePoint } from "@/types";
 
 export interface RawRoadRoute {
   routePath: GeoPoint[];
@@ -16,9 +18,17 @@ export interface RawRoadRoute {
   directions?: EstimatedDirection[];
   pickupStreet?: string;
   dropoffStreet?: string;
+  viaStreets?: string[];
 }
 
 export interface RoadOption extends EstimatedRouteOption {
+  routeKey: string;
+  zoneHits: number;
+  zoneMeters: number;
+  blocked: boolean;
+  viaLabel: string;
+  viaStreets: string[];
+  durationSeconds: number;
   pickupPoint: RoutePoint;
   dropoffPoint: RoutePoint;
   pickupGapMeters: number;
@@ -87,35 +97,153 @@ interface RoadProvider {
 const providers: RoadProvider[] = [];
 if (MAPBOX_TOKEN) providers.push({ source: "mapbox", label: "Mapbox Directions", fetch: fetchMapboxRoutes });
 if (OPENROUTESERVICE_KEY)
-  providers.push({ source: "openrouteservice", label: "OpenRouteService", fetch: fetchOpenRouteServiceRoutes });
+  providers.push({
+    source: "openrouteservice",
+    label: "OpenRouteService",
+    fetch: fetchOpenRouteServiceRoutes,
+  });
 if (!OSRM_DISABLED) providers.push({ source: "osrm-demo", label: "OSRM", fetch: fetchOsrmDemoRoutes });
 
 // Cache only street geometry in memory. Reassess against the complete report set every time.
 const roadCache = new Map<string, RawRoadRoute[]>();
+
+function routeZones(reports: MapReport[]) {
+  return buildRiskZones(
+    reports.filter((r) => r.status !== "resolved" && getReportCenter(r)).map(reportToIncident),
+  );
+}
+
+export function needsDetour(result: RoadRoutingResult, reports: MapReport[], zones = routeZones(reports)) {
+  if (OSRM_DISABLED || !result.options.some((o) => o.blocked)) return false;
+  if (result.options.filter((o) => !o.blocked).length >= 2) return false;
+  return result.options.some(
+    (o) => o.blocked && !insideZone(o.pickupPoint, zones) && !insideZone(o.dropoffPoint, zones),
+  );
+}
+
+function cacheRoutes(key: string, routes: RawRoadRoute[]) {
+  if (roadCache.size >= 64) roadCache.delete(roadCache.keys().next().value!);
+  roadCache.set(key, routes);
+}
+
+function asRaw(option: RoadOption): RawRoadRoute {
+  return {
+    routePath: option.routePath,
+    estimatedMinutes: option.estimatedMinutes,
+    durationSeconds: option.durationSeconds,
+    distanceKm: option.distanceKm,
+    pickupStreet: option.pickupPoint.label,
+    dropoffStreet: option.dropoffPoint.label,
+    directions: option.directions,
+    viaStreets: option.viaStreets,
+  };
+}
+
+export function mergeRoadResults(
+  base: RoadRoutingResult,
+  extra: RoadRoutingResult,
+  pickup: RoutePoint,
+  dropoff: RoutePoint,
+  reports: MapReport[],
+  zones = routeZones(reports),
+): RoadRoutingResult {
+  const merged = buildRoadRoutingResult(
+    [...base.options, ...extra.options].map(asRaw),
+    pickup,
+    dropoff,
+    reports,
+    extra.source,
+    extra.providerLabel,
+    zones,
+  );
+  if (!merged) return extra;
+  const originals = new Map([...extra.options, ...base.options].map((o) => [o.routeKey, o]));
+  for (const option of merged.options) {
+    const original = originals.get(option.routeKey);
+    if (original) {
+      option.source = original.source;
+      option.providerLabel = original.providerLabel;
+    }
+  }
+  return merged;
+}
+
+async function findDetours(
+  initial: RoadRoutingResult,
+  zones: RiskZone[],
+  pickup: RoutePoint,
+  dropoff: RoutePoint,
+  reports: MapReport[],
+  signal?: AbortSignal,
+  onPartial?: (result: RoadRoutingResult) => void,
+) {
+  if (!needsDetour(initial, reports, zones)) return initial;
+  const blocked = initial.options.find(
+    (o) => o.blocked && !insideZone(o.pickupPoint, zones) && !insideZone(o.dropoffPoint, zones),
+  );
+  if (!blocked || insideZone(pickup, zones) || insideZone(dropoff, zones)) return initial;
+  const corridors = detourCorridors(pickup, dropoff, blocked.routePath, zones);
+  let result = initial;
+  const deadline = Date.now() + 14000;
+  for (const via of corridors) {
+    if (signal?.aborted) throw new DOMException("Trip changed", "AbortError");
+    if (result.options.filter((option) => !option.blocked).length >= 2 || deadline <= Date.now()) break;
+    const key = "via:" + drivingCoordinates(pickup, dropoff, via);
+    const cached = roadCache.get(key);
+    if (!cached) onPartial?.(result);
+    const routes =
+      cached ??
+      (await withRoutingDeadline(
+        signal,
+        (child) => fetchOsrmDemoRoutes(pickup, dropoff, child, via),
+        Math.min(6500, deadline - Date.now()),
+      ));
+    if (!routes?.length) continue;
+    const extra = buildRoadRoutingResult(routes, pickup, dropoff, reports, "osrm-demo", "OSRM", zones);
+    if (!extra) continue;
+    if (!cached) cacheRoutes(key, routes);
+    result = mergeRoadResults(result, extra, pickup, dropoff, reports, zones);
+  }
+  return result;
+}
 
 export async function fetchRoadRouteOptions(
   pickup: RoutePoint,
   dropoff: RoutePoint,
   reports: MapReport[],
   signal?: AbortSignal,
+  onPartial?: (result: RoadRoutingResult) => void,
+  savedResult?: RoadRoutingResult | null,
+  // Use the exact displayed zones throughout asynchronous street and detour requests.
+  zones = routeZones(reports),
 ): Promise<RoadRoutingResult | null> {
   if (!validPoint(pickup) || !validPoint(dropoff)) return null;
+  if (signal?.aborted) throw new DOMException("Trip changed", "AbortError");
+  if (savedResult && !needsDetour(savedResult, reports, zones)) return savedResult;
   for (const provider of providers) {
     if (signal?.aborted) throw new DOMException("Trip changed", "AbortError");
-    const key = [provider.source, pickup.latitude, pickup.longitude, dropoff.latitude, dropoff.longitude].join(
-      ",",
-    );
+    const key = provider.source + ":" + drivingCoordinates(pickup, dropoff);
+    const cached = roadCache.get(key);
     const routes =
-      roadCache.get(key) ??
-      (await withRoutingDeadline(signal, (child) => provider.fetch(pickup, dropoff, child), 12000));
+      cached ?? (await withRoutingDeadline(signal, (child) => provider.fetch(pickup, dropoff, child), 12000));
     if (!routes?.length) continue;
-    const result = buildRoadRoutingResult(routes, pickup, dropoff, reports, provider.source, provider.label);
+    const result = buildRoadRoutingResult(
+      routes,
+      pickup,
+      dropoff,
+      reports,
+      provider.source,
+      provider.label,
+      zones,
+    );
     if (!result) continue;
-    if (roadCache.size >= 32) roadCache.delete(roadCache.keys().next().value!);
-    roadCache.set(key, routes);
-    return result;
+    if (!cached) cacheRoutes(key, routes);
+    const initial = savedResult
+      ? mergeRoadResults(savedResult, result, pickup, dropoff, reports, zones)
+      : result;
+    return findDetours(initial, zones, pickup, dropoff, reports, signal, onPartial);
   }
-  return null;
+  return savedResult ? findDetours(savedResult, zones, pickup, dropoff, reports, signal, onPartial) : null;
 }
 
 function arrivalPoint(
@@ -139,8 +267,11 @@ export function buildRoadRoutingResult(
   reports: MapReport[],
   source: RouteOptionSource,
   providerLabel: string,
+  zones = routeZones(reports),
 ): RoadRoutingResult | null {
   if (!validPoint(pickup) || !validPoint(dropoff)) return null;
+  const seen = new Set<string>();
+  const keys = new Set<string>();
   const candidates = rawRoutes.flatMap((route) => {
     const path = route.routePath;
     const seconds = route.durationSeconds ?? route.estimatedMinutes * 60;
@@ -156,10 +287,17 @@ export function buildRoadRoutingResult(
     const pickupGapMeters = gapMeters(path[0], pickup);
     const dropoffGapMeters = gapMeters(path[path.length - 1], dropoff);
     if (Math.max(pickupGapMeters, dropoffGapMeters) > MAX_ROAD_GAP_METERS) return [];
+    const signature = path.map((p) => p.longitude + "," + p.latitude).join(";");
+    if (seen.has(signature)) return [];
+    seen.add(signature);
+    const zonesCrossed = measureZones(path, zones);
     const risks = getReportsNearRoute(pickup, dropoff, reports, path);
     return [
       {
         route,
+        ...zonesCrossed,
+        routeKey: geometryKey(signature, keys),
+        streets: streetNames(route),
         seconds,
         pickupGapMeters,
         dropoffGapMeters,
@@ -171,53 +309,89 @@ export function buildRoadRoutingResult(
 
   if (!candidates.length) return null;
 
-  // Compare the original seconds before display rounding. One road may win every criterion.
+  // Zone avoidance takes precedence over the confidence score and travel time.
+  // Fastest and shortest are facts about all routes, including blocked ones.
   type Candidate = (typeof candidates)[number];
   const byTime = (a: Candidate, b: Candidate) =>
     a.seconds - b.seconds || a.route.distanceKm - b.route.distanceKm;
-  const byConfidence = (a: Candidate, b: Candidate) =>
-    b.safetyScore - a.safetyScore || a.nearbyDangerZones - b.nearbyDangerZones || byTime(a, b);
   const byDistance = (a: Candidate, b: Candidate) => a.route.distanceKm - b.route.distanceKm || byTime(a, b);
-  const winners: [RoadOption["id"], Candidate][] = [
-    ["safest", [...candidates].sort(byConfidence)[0]],
-    ["fastest", [...candidates].sort(byTime)[0]],
-    ["shortest", [...candidates].sort(byDistance)[0]],
-  ];
-
-  const options = new Map<string, RoadOption>();
-  for (const [id, winner] of winners) {
-    const { route, seconds, safetyScore, nearbyDangerZones, pickupGapMeters, dropoffGapMeters } = winner;
+  candidates.sort(
+    (a, b) =>
+      a.zoneHits - b.zoneHits ||
+      a.zoneMeters - b.zoneMeters ||
+      b.safetyScore - a.safetyScore ||
+      a.nearbyDangerZones - b.nearbyDangerZones ||
+      byTime(a, b),
+  );
+  const fastest = [...candidates].sort(byTime)[0];
+  const shortest = [...candidates].sort(byDistance)[0];
+  const usedLabels = new Set<string>();
+  const options = candidates.map((candidate, index): RoadOption => {
+    const {
+      route,
+      routeKey,
+      seconds,
+      safetyScore,
+      nearbyDangerZones,
+      pickupGapMeters,
+      dropoffGapMeters,
+      zoneHits,
+      zoneMeters,
+    } = candidate;
+    const blocked = zoneHits > 0;
     const path = route.routePath;
-    const key = path.map((point) => point.longitude.toFixed(5) + "," + point.latitude.toFixed(5)).join(";");
-    const existing = options.get(key);
-    if (existing) {
-      existing.criteria.push(id);
-      continue;
-    }
-    const name =
-      id === "fastest" ? "Fastest route" : id === "shortest" ? "Shortest route" : "Highest-confidence route";
-    options.set(key, {
+    const criteria: RoadOption["criteria"] = [];
+    if (!blocked && index === 0) criteria.push("safest");
+    if (candidate === fastest) criteria.push("fastest");
+    if (candidate === shortest) criteria.push("shortest");
+    // Retain the original enum for old renderers. Only routeKey identifies a distinct path.
+    const id = criteria[0] ?? "fastest";
+    const uniqueStreet = candidate.streets.find(
+      (street) =>
+        !usedLabels.has(street) &&
+        !candidates.some((other) => other !== candidate && other.streets.includes(street)),
+    );
+    const fallback = candidate.streets[0] || "Route";
+    let viaLabel = uniqueStreet || candidate.streets.find((s) => !usedLabels.has(s)) || fallback;
+    for (let i = 2; usedLabels.has(viaLabel); i++) viaLabel = fallback + " · " + i;
+    usedLabels.add(viaLabel);
+    const name = blocked
+      ? "Crosses flagged area"
+      : index === 0
+        ? "Preferred route"
+        : candidate === fastest
+          ? "Fastest route"
+          : candidate === shortest
+            ? "Shortest route"
+            : "Alternative route";
+    return {
       id,
-      criteria: [id],
+      criteria,
+      routeKey,
       name,
+      zoneHits,
+      zoneMeters,
+      viaLabel,
+      viaStreets: candidate.streets,
+      blocked,
       badge:
-        safetyScore < 45
+        blocked || safetyScore < 45
           ? "Avoid if possible"
-          : id === "safest"
+          : index === 0
             ? "Recommended"
-            : id === "fastest"
+            : candidate === fastest
               ? "Fastest"
-              : "Shortest",
+              : candidate === shortest
+                ? "Shortest"
+                : "Alternative",
       distanceKm: route.distanceKm,
+      durationSeconds: seconds,
       estimatedMinutes: Math.max(1, Math.round(seconds / 60)),
       safetyScore,
       nearbyDangerZones,
-      description:
-        id === "safest"
-          ? "Best report-based score among the returned routes."
-          : id === "fastest"
-            ? "Least driving time among the returned routes."
-            : "Least driving distance among the returned routes.",
+      description: blocked
+        ? "This route intersects a flagged area or its 10 m buffer."
+        : "This route avoids all modeled zones and their 10 m buffers.",
       routePath: path,
       pickupPoint: arrivalPoint(path[0], route.pickupStreet, pickup, pickupGapMeters),
       dropoffPoint: arrivalPoint(path[path.length - 1], route.dropoffStreet, dropoff, dropoffGapMeters),
@@ -227,9 +401,43 @@ export function buildRoadRoutingResult(
       providerLabel,
       isEstimated: source === "estimated",
       directions: route.directions,
-    });
-  }
-  return { source, providerLabel, options: Array.from(options.values()) };
+    };
+  });
+  return { source, providerLabel, options };
+}
+
+// The complete geometry determines duplication. Hashing only shortens the UI key.
+function geometryKey(signature: string, used: Set<string>) {
+  let hash = 2166136261;
+  for (let i = 0; i < signature.length; i++) hash = Math.imul(hash ^ signature.charCodeAt(i), 16777619);
+  const base = "road-" + (hash >>> 0).toString(36);
+  let key = base;
+  for (let i = 2; used.has(key); i++) key = base + "-" + i;
+  used.add(key);
+  return key;
+}
+
+function streetNames(route: RawRoadRoute) {
+  const names = route.viaStreets ?? route.directions?.map((step) => step.title) ?? [];
+  const all = [
+    ...new Set(
+      names.map((s) => s.trim().replace(/^promenade Vanier Parkway$/i, "Vanier Parkway")).filter(Boolean),
+    ),
+  ];
+  // Prefer a recognizable through road over a brief side street shared by neighborhood approaches.
+  const corridors = [
+    "Vanier Parkway",
+    "Autoroute de la Gatineau",
+    "Highway 417",
+    "Rideau Street",
+    "Wellington Street",
+    "Albert Street",
+  ];
+  const priority = (street: string) =>
+    corridors.includes(street) ? corridors.indexOf(street) : corridors.length;
+  all.sort((a, b) => priority(a) - priority(b));
+  const middle = all.filter((name) => name !== route.pickupStreet && name !== route.dropoffStreet);
+  return middle.length ? middle : all;
 }
 
 type Coordinate = [number, number];
@@ -256,7 +464,11 @@ function parseRoadResponse(data: RoadResponse): RawRoadRoute[] {
     return {
       routePath: coordinatesToPoints(route.geometry?.coordinates ?? []),
       pickupStreet: data.waypoints?.[0]?.name || steps[0]?.name,
-      dropoffStreet: data.waypoints?.[1]?.name || steps[steps.length - 1]?.name,
+      dropoffStreet: data.waypoints?.[data.waypoints.length - 1]?.name || steps[steps.length - 1]?.name,
+      viaStreets: [...steps]
+        .sort((a, b) => b.distance - a.distance)
+        .map((step) => step.name || "")
+        .filter(Boolean),
       distanceKm: route.distance / 1000,
       durationSeconds: route.duration,
       estimatedMinutes: Math.max(1, Math.round(route.duration / 60)),
@@ -270,8 +482,8 @@ function parseRoadResponse(data: RoadResponse): RawRoadRoute[] {
   });
 }
 
-function drivingCoordinates(pickup: GeoPoint, dropoff: GeoPoint) {
-  return [pickup.longitude, pickup.latitude].join(",") + ";" + [dropoff.longitude, dropoff.latitude].join(",");
+function drivingCoordinates(pickup: GeoPoint, dropoff: GeoPoint, via: GeoPoint[] = []) {
+  return [pickup, ...via, dropoff].map((p) => p.longitude + "," + p.latitude).join(";");
 }
 
 async function fetchMapboxRoutes(
@@ -298,16 +510,17 @@ async function fetchOsrmDemoRoutes(
   pickup: RoutePoint,
   dropoff: RoutePoint,
   signal: AbortSignal,
+  via: GeoPoint[] = [],
 ): Promise<RawRoadRoute[]> {
   const params = new URLSearchParams({
-    alternatives: "true",
-    continue_straight: "false",
+    alternatives: via.length ? "false" : "3",
+    continue_straight: via.length ? "true" : "false",
     geometries: "geojson",
     overview: "full",
     steps: "true",
   });
   const response = await fetch(
-    OSRM_BASE + "/route/v1/driving/" + drivingCoordinates(pickup, dropoff) + "?" + params,
+    OSRM_BASE + "/route/v1/driving/" + drivingCoordinates(pickup, dropoff, via) + "?" + params,
     { signal },
   );
   if (!response.ok) return [];
@@ -358,6 +571,10 @@ async function fetchOpenRouteServiceRoutes(
       distanceKm: (summary?.distance ?? 0) / 1000,
       durationSeconds: summary?.duration ?? 0,
       estimatedMinutes: Math.max(1, Math.round((summary?.duration ?? 0) / 60)),
+      viaStreets: [...steps]
+        .sort((a, b) => (b.distance ?? 0) - (a.distance ?? 0))
+        .map((step) => step.name || "")
+        .filter(Boolean),
       pickupStreet: steps[0]?.name,
       dropoffStreet: steps[steps.length - 1]?.name,
       directions: steps.map((step) => ({

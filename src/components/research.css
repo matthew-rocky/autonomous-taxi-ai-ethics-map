@@ -581,3 +581,39 @@
     gap: 5px;
   }
 }
+.rv-route-review {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 22px;
+}
+.rv-route-review > div + div {
+  border-left: 1px solid var(--line);
+  padding-left: 22px;
+}
+.rv-route-review h2 {
+  font-size: 15px;
+  margin-bottom: 8px;
+}
+.rv-route-review .rv-corridor {
+  color: var(--ink);
+  font-weight: 580;
+}
+.rv-route-review .rv-blocked,
+.rv-route-review .rv-blocked svg {
+  color: var(--red);
+}
+.rv-route-review .rv-walk-warning,
+.rv-route-review .rv-walk-warning svg {
+  color: var(--amber);
+}
+@media (max-width: 720px) {
+  .rv-route-review {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  .rv-route-review > div + div {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+    padding: 16px 0 0;
+  }
+}

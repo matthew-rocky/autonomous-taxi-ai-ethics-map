@@ -14,7 +14,7 @@ export type RouteOptionSource = "estimated" | "mapbox" | "openrouteservice" | "o
 export interface EstimatedRouteOption {
   id: "fastest" | "safest" | "shortest";
   name: string;
-  badge: "Fastest" | "Recommended" | "Shortest" | "Avoid if possible";
+  badge: "Fastest" | "Recommended" | "Shortest" | "Alternative" | "Avoid if possible";
   distanceKm: number;
   estimatedMinutes: number;
   safetyScore: number;

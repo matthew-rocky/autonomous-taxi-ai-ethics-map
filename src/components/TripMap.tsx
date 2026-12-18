@@ -19,6 +19,7 @@ import {
   ScanSearch,
   Route,
 } from "lucide-react";
+import { RouteStrip, routeName, routeLetter } from "./RouteChoices";
 import { OttawaBasemap } from "./OttawaBasemap";
 import { gapMeters, type RoadOption } from "@/lib/routing";
 import { getReportCenter } from "@/lib/tripReports";
@@ -30,6 +31,9 @@ type Props = {
   from: RoutePoint;
   requested: RoutePoint;
   road: RoadOption | null;
+  options: RoadOption[];
+  chooseRoute: (road: RoadOption) => void;
+  walkEntersZone: boolean;
   walk: WalkLeg | null;
   stop: string;
   zones: RiskZone[];
@@ -78,6 +82,9 @@ function MapContent({
   from,
   requested,
   road,
+  options,
+  chooseRoute,
+  walkEntersZone,
   walk,
   stop,
   zones,
@@ -116,23 +123,33 @@ function MapContent({
   // Scope a close-up to its exact leg, so changing the trip always shows both ends again.
   const [inspecting, setInspecting] = useState<{ leg: WalkLeg; key: number }>();
   const closeUp = !!walk && inspecting?.leg === walk && inspecting.key === refit && !playing && !placing;
+  const comparing = !playing && !placing && !closeUp && !!road;
   const fit = useCallback(() => {
     const { x: w, y: h } = map.getSize();
     if (!w || !h) return;
     const narrow = w < 660;
+    const compactComparison = comparing && h < 310;
     const pts = closeUp
       ? walk.routePath
-      : [from, requested, ...(road?.routePath ?? []), ...(walk?.routePath ?? [])];
+      : [
+          from,
+          requested,
+          ...(comparing ? options.flatMap((o) => o.routePath) : (road?.routePath ?? [])),
+          ...(walk?.routePath ?? []),
+        ];
     const padX = Math.min(w * 0.22, narrow ? 74 : Math.max(104, Math.min(175, w * 0.16)));
     const padY = Math.min(h * 0.22, narrow ? 96 : Math.max(95, h * 0.185));
     map.fitBounds(L.latLngBounds(pts.map(ll)), {
-      paddingTopLeft: [padX, padY],
-      paddingBottomRight: [padX + Math.min(31, w * 0.04), padY + Math.min(26, h * 0.06)],
+      paddingTopLeft: [padX, compactComparison ? Math.min(h * 0.33, 86) : padY],
+      paddingBottomRight: [
+        padX + Math.min(31, w * 0.04),
+        Math.min(h * 0.36, Math.max(comparing ? (narrow ? 88 : 118) : 0, padY + Math.min(26, h * 0.06))),
+      ],
       maxZoom: closeUp ? 19 : 17,
       animate: false,
     });
     redraw((n) => n + 1);
-  }, [from, requested, road, walk, map, closeUp]);
+  }, [from, requested, road, walk, map, closeUp, options, comparing]);
   useEffect(() => {
     let token = 0;
     const resize = () => {
@@ -164,14 +181,14 @@ function MapContent({
       cancelAnimationFrame(token);
     };
   }, [fit, map, refit, placing, keepView, closeUp]);
+  const duration = walk ? 11500 : 8000;
   useEffect(() => {
     if (!playing) {
       setPhase(0);
       return;
     }
-    fit();
-    const start = performance.now(),
-      duration = walk ? 11500 : 8000;
+    // A reverse lookup or a refined walking path must not restart the drive.
+    const start = performance.now();
     let token = 0;
     const update = (time: number) => {
       const next = Math.min(1, (time - start) / duration);
@@ -181,7 +198,7 @@ function MapContent({
     };
     token = requestAnimationFrame(update);
     return () => cancelAnimationFrame(token);
-  }, [playing, road, walk, fit]);
+  }, [playing, road, duration]);
   function selectPosition(e: L.LeafletMouseEvent) {
     if (control.current?.contains(e.originalEvent.target as Node)) return;
     setLayers(false);
@@ -223,7 +240,8 @@ function MapContent({
   const render = useMemo(() => {
     const xy = (p: GeoPoint) => map.latLngToContainerPoint(ll(p));
     const { x: w, y: h } = map.getSize();
-    const drive = (road?.routePath ?? []).map(xy);
+    const drives = options.map((r) => r.routePath.map(xy));
+    const drive = road ? (drives[options.indexOf(road)] ?? []) : [];
     const steps = (walk?.routePath ?? []).map(xy);
     const a = xy(from),
       b = xy(requested),
@@ -234,7 +252,14 @@ function MapContent({
       { point: b, kind: "destination", label: requested.label, caption: "Destination" },
       { point: a, kind: "origin", label: from.label, caption: "Pickup" },
       ...(separate
-        ? [{ point: c, kind: "stop", label: stop, caption: suggested ? "Suggested stop" : "Road stop" }]
+        ? [
+            {
+              point: c,
+              kind: "stop",
+              label: stop,
+              caption: road?.blocked ? "Blocked stop" : suggested ? "Suggested stop" : "Road stop",
+            },
+          ]
         : []),
     ];
     const areas = zones.map((z) => ({
@@ -249,8 +274,13 @@ function MapContent({
     }));
     const showBig = w >= 650 && h >= 395;
     const blocked = pins.map(({ point: { x, y } }) => [x - 20, y - 28, x + 20, y + 20]);
-    blocked.push([w - 57, 0, w, 206], [0, h - 62, w, h], [0, 0, w < 650 ? Math.min(w - 52, 370) : 585, 65]);
+    blocked.push(
+      [w - 57, 0, w, 206],
+      [0, h - (comparing ? (showBig ? 107 : 78) : 62), w, h],
+      [0, 0, w < 650 ? Math.min(w - 52, 370) : 585, 65],
+    );
     const boxes = pins.map(({ kind, label, point: { x, y } }) => {
+      if (comparing && h < 310) return;
       const compact = !showBig;
       const width = compact
         ? kind === "stop"
@@ -284,6 +314,44 @@ function MapContent({
         return { left: bx, top: y1, width, height };
       }
     });
+    // Place each letter on a distinct part of its road, clear of the trip
+    // pins, labels, vehicle and controls. Avoid repeated work during playback.
+    const standIn = along(drive, 0.38);
+    if (standIn) blocked.push([standIn.x - 28, standIn.y - 28, standIn.x + 28, standIn.y + 28]);
+    const badges =
+      !comparing || options.length < 2
+        ? []
+        : drives.map((line, i) => {
+            let best: L.Point | undefined;
+            let bestScore = -Infinity;
+            const step = Math.max(1, Math.floor(line.length / 55));
+            for (let n = step; n < line.length - step; n += step) {
+              const p = line[n],
+                { x, y } = p;
+              if (
+                x < 24 ||
+                x > w - 24 ||
+                y < 30 ||
+                y > h - 25 ||
+                blocked.some(([a, b, c, d]) => x > a - 20 && x < c + 20 && y > b - 20 && y < d + 20)
+              )
+                continue;
+              let clearance = 100;
+              for (let j = 0; j < drives.length; j++) {
+                if (j === i) continue;
+                const other = drives[j];
+                for (let k = 1; k < other.length && clearance > 1; k++)
+                  clearance = Math.min(clearance, L.LineUtil.pointToSegmentDistance(p, other[k - 1], other[k]));
+              }
+              const score = clearance - Math.abs(n / line.length - 0.5) * 16;
+              if (clearance > 6 && score > bestScore) {
+                bestScore = score;
+                best = p;
+              }
+            }
+            if (best) blocked.push([best.x - 18, best.y - 18, best.x + 18, best.y + 18]);
+            return best;
+          });
     const markers = reports.flatMap((r) => {
       const center = getReportCenter(r);
       if (!center) return [];
@@ -296,14 +364,49 @@ function MapContent({
       }
       return [{ point, report: r }];
     });
-    return { a, b, c, start, w, h, drive, steps, pins, boxes, areas, markers, showBig, separate };
-  }, [map, revision, road, walk, zones, from, requested, reports, stop, suggested, closeUp]);
-  const { a, b, c, start, w, h, drive, steps, pins, boxes, areas, markers, showBig, separate } = render;
+    return {
+      a,
+      b,
+      c,
+      start,
+      w,
+      h,
+      drive,
+      drives,
+      badges,
+      steps,
+      pins,
+      boxes,
+      areas,
+      markers,
+      showBig,
+      separate,
+    };
+  }, [
+    map,
+    revision,
+    road,
+    walk,
+    zones,
+    from,
+    requested,
+    reports,
+    stop,
+    suggested,
+    closeUp,
+    options,
+    comparing,
+  ]);
+  const { a, b, c, start, w, h, drive, drives, badges, steps, pins, boxes, areas, markers, showBig, separate } =
+    render;
   const walking = playing && !!walk && phase > 0.7;
-  const vehicle = along(
-    walking ? steps : drive,
-    !playing ? 0.38 : walking ? (phase - 0.7) / 0.3 : phase / (walk ? 0.7 : 1),
-  );
+  const vehicle =
+    !road || road.blocked
+      ? null
+      : along(
+          walking ? steps : drive,
+          !playing ? 0.38 : walking ? (phase - 0.7) / 0.3 : phase / (walk ? 0.7 : 1),
+        );
   const candidate = picked && !placing && !playing ? map.latLngToContainerPoint(ll(picked)) : null;
   const actionWidth = Math.min(258, w - 16);
   const useBelow = candidate && candidate.y < 170 && h - candidate.y > 112;
@@ -351,21 +454,58 @@ function MapContent({
               <circle cx={z.point.x} cy={z.point.y} r={z.radius} fill="url(#zoneStripes)" />
             </g>
           ))}
-        {drive.length > 1 && (
+        {options.map((r, i) => {
+          if (!r.blocked && r === road) return null;
+          if (!comparing && (r !== road || !r.blocked)) return null;
+          return (
+            <g
+              key={r.routeKey}
+              data-path={r.blocked ? "blocked" : "other"}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              fill="none"
+            >
+              <polyline
+                points={path(drives[i])}
+                stroke={r.blocked ? "#571924" : "#34286b"}
+                strokeWidth="7.5"
+                opacity=".78"
+              />
+              <polyline
+                points={path(drives[i])}
+                stroke={r.blocked ? "#ff7879" : "#bcaaff"}
+                strokeWidth={r.blocked ? 4 : 5}
+                strokeDasharray={r.blocked ? "6 7" : undefined}
+              />
+            </g>
+          );
+        })}
+        {!road?.blocked && drive.length > 1 && (
           <g strokeLinecap="round" strokeLinejoin="round" fill="none">
             {a.distanceTo(start) > 2 && (
               <polyline points={path([a, start])} stroke="#a4caff" strokeWidth="3" strokeDasharray="1 5" />
             )}
-            <polyline points={path(drive)} stroke="#0b6fff" strokeWidth="19" opacity=".22" />
+            <polyline
+              data-path="selected"
+              points={path(drive)}
+              stroke="#0b6fff"
+              strokeWidth="16"
+              opacity=".2"
+            />
             <polyline points={path(drive)} stroke="#004bdf" strokeWidth="9.5" />
             <polyline points={path(drive)} stroke="#3894ff" strokeWidth="6.4" />
             <polyline points={path(drive)} stroke="#84d5ff" strokeWidth="2.2" opacity=".9" />
-            {steps.length > 1 && (
-              <>
-                <polyline points={path(steps)} stroke="#05383a" strokeWidth="7" opacity=".66" />
-                <polyline points={path(steps)} stroke="#57f2b8" strokeWidth="4.4" strokeDasharray="1 8" />
-              </>
-            )}
+          </g>
+        )}
+        {steps.length > 1 && (
+          <g strokeLinecap="round" strokeLinejoin="round" fill="none" data-path="walk">
+            <polyline points={path(steps)} stroke="#05383a" strokeWidth="7" opacity=".66" />
+            <polyline
+              points={path(steps)}
+              stroke={walkEntersZone ? "#ffce71" : "#57f2b8"}
+              strokeWidth="4.4"
+              strokeDasharray="1 8"
+            />
           </g>
         )}
       </svg>
@@ -423,19 +563,28 @@ function MapContent({
             <button
               title={caption + " · " + label}
               aria-label={caption + " · " + label}
-              className={"rc-pin " + kind}
+              className={"rc-pin " + kind + (road?.blocked && kind === "stop" ? " blocked" : "")}
               onClick={() => editPin(kind)}
               style={{ left: point.x, top: point.y }}
             >
               {kind === "destination" ? (
                 <MapPin size={40} fill="#2786ff" strokeWidth={1.9} />
               ) : kind === "stop" ? (
-                <Check size={18} strokeWidth={3.5} />
+                road?.blocked ? (
+                  <X size={18} strokeWidth={3.5} />
+                ) : (
+                  <Check size={18} strokeWidth={3.5} />
+                )
               ) : null}
             </button>
             {labels && boxes[i] && (
               <button
-                className={"rc-tag " + kind + (showBig ? "" : " mini")}
+                className={
+                  "rc-tag " +
+                  kind +
+                  (road?.blocked && kind === "stop" ? " blocked" : "") +
+                  (showBig ? "" : " mini")
+                }
                 title={label}
                 onClick={() => editPin(kind)}
                 style={boxes[i]!}
@@ -447,8 +596,27 @@ function MapContent({
           </div>
         ))}
         {road && !separate && c.distanceTo(b) > 6 && (
-          <div className="rc-road-dot" style={{ left: c.x, top: c.y }} />
+          <div className={"rc-road-dot" + (road.blocked ? " blocked" : "")} style={{ left: c.x, top: c.y }} />
         )}
+        {labels &&
+          !picked &&
+          badges.map((point, i) => {
+            if (!point) return null;
+            const r = options[i];
+            return (
+              <button
+                className="rd-pin"
+                key={r.routeKey}
+                data-route-state={r.blocked ? "blocked" : r === road ? "selected" : "other"}
+                aria-label={routeName(r, i) + (r.blocked ? " · Blocked" : "")}
+                title={routeName(r, i) + (r.blocked ? " · Blocked" : "")}
+                style={{ left: point.x, top: point.y }}
+                onClick={() => (r.blocked ? onRoute() : chooseRoute(r))}
+              >
+                {routeLetter(i)}
+              </button>
+            );
+          })}
         {vehicle && (
           <div
             className={"rc-cab" + (walking ? " person" : "")}
@@ -598,6 +766,15 @@ function MapContent({
             )}
           </div>
         )}
+        {comparing && !picked && (
+          <RouteStrip
+            options={options}
+            active={road}
+            onSelect={chooseRoute}
+            onDetails={onRoute}
+            pending={loading}
+          />
+        )}
         {placing ? (
           <div className="rc-place-banner">
             <span role="status">
@@ -614,12 +791,12 @@ function MapContent({
               <X size={17} />
             </button>
           </div>
-        ) : (
+        ) : comparing || picked ? null : (
           <div className="rc-legend">
             {road ? (
               <span>
-                <i className="drive-key" />
-                Drive
+                <i className={"drive-key" + (road.blocked ? " blocked" : "")} />
+                {road.blocked ? "Blocked" : "Drive"}
               </span>
             ) : (
               <span>
@@ -629,7 +806,7 @@ function MapContent({
             )}
             {walk && (
               <span>
-                <i className="walk-key" />
+                <i className={"walk-key" + (walkEntersZone ? " flagged" : "")} />
                 {walk.isEstimated ? "Est. walk" : "Walk"}
               </span>
             )}

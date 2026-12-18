@@ -288,6 +288,74 @@ export const roads: Record<string, SavedRoad> = {
         ]
       }
     ]
+  },
+  "champlain": {
+    "request": [
+      -75.673803,
+      45.441594
+    ],
+    "street": "Champlain Avenue",
+    "paths": [
+      {
+        "seconds": 536.5,
+        "meters": 5044.2,
+        "path": "pijloCop_suAgK_Bwl@gIiAQcAMuEw@wQ``@k@rAc@|@iA~ByBfEaGuBsEoBiAg@cGcCg@UqGsCgAm@aB}@iIiFoC_CuDqDmBgB}BqCaCcDcBoCYk@aB_DkBgEcEiJoFaMqEaI{A_CoBgC{BeCaC_CqCcCmCyBsEyCm@_@_DkBcEuB_FyBMGeFwBec@sHMAyDq@IAmEm@wAO{BWqFYKAwHSK?qH@gKh@oLn@yLnAeJbAeIr@kGZqGJaHEmFMkHa@eGq@yFgAwIqBaF{AcGiByNmEaJwC_Cw@oKmDuC}@}C_AqCcAiC}@sV_IoAa@mC{@cQuFiZuJkGoBeGmBaGaBaDcAaM}D{`@}N{GgD_GoB_UoHc\\sKoDmAgWeIie@gPqf@mPaMcEoFgB{GyBgbAm[mJwCq\\mK}E}A{ToHk{@eYm`@sMoEyAwFAkS}GsNiEcHyBkDgAsNoEu@QeBe@{HsBmI}BqSyFcIgCuHaCqDiAyQaGwIqCiEsAeEuAqBs@mC_AiC_AoG_CeIcDyKcEqJwD{HiCyAi@o@WuPeGkHmCCA}Ak@yCiAn@cAtA{BzAkBvLgOfJsGpHmJ`EgFdCyCpk@et@vAiB|@iA~DaFlA}ApU{YdKoMrOyRtF}GzAsBaDcAaQoFi~Auf@uC}@sE_B{LyD{|@eYoV}HwDsAuCy@cW{IyNwEwC_AaFaBy_@_MyPqFwVcIuDoAaEoAqSuGmH_CaRaGyKkD}VaIoEwAmJcEwDaCcDmBoC}BwE_FyB{CoB_DsAyByAaCkB}CiDaIeAkCa@eAeAuDsAwEkVk~@iBuGiB_FoBeE}B_EqAgBmB{BcCwC}AiBMKmDaD{DcDwEiDgFeDgEcC{C{AoDiBqEkBeEcBuKiEaL}DyLmDaKmC}G_BeEy@{HyAwGgAmGaAoFu@mEi@sJcAyGo@oFc@eHi@}EWwH]}GUqHOaIKkDEmDCkTBsKBwE?wF?oE?iQ?}FEkFMq@CyDMkG_@qF]_Fa@sFk@cFq@qEw@qE{@_EaAgFwAqDkA}DwAoDwAkAe@aD{AwCwAuC_B}CeB{CeBwCsB_FoEyEeE_UaTkQyQmRgR}BaCaK_M{@cCo@u@{@cAyB{BuAcBkGyIyKoOkLePyCoDuCmDiBeCu@o@eDuCuAaASO{F_Es@g@i@c@mFmCs@]qDoB{EsAsHqB{Aa@m]gI_HgCeGsBsCaB{HkEyI_FoQ}JsLqG}DuBoBgAoAe@gD_BaF_Cm@UqMuE`A}CVs@rC{P",
+        "via": [
+          "Vimy Place",
+          "Booth Street",
+          "Wellington Street",
+          "Rideau Street",
+          "Sussex Drive",
+          "Murray Street",
+          "St. Patrick Street",
+          "Beechwood Avenue",
+          "Champlain Avenue"
+        ]
+      },
+      {
+        "seconds": 829.8,
+        "meters": 8286.6,
+        "path": "pijloCop_suAgK_Bwl@gIiAQcAMuEw@wQ``@k@rAc@|@iA~ByBfEaGuBsEoBiAg@cGcCg@UqGsCgAm@aB}@iIiFoC_CuDqDmBgB}BqCaCcDcBoCYk@aB_DkBgEcEiJoFaMqEaI{A_CoBgC{BeCaC_CqCcCmCyBsEyCm@_@_DkBcEuB_FyBMGeFwBgNyGoImCoFmBsB}@i@UqAw@o@e@[UiAeAm@w@e@_BIcB`ByErC_EjLmOlIwJva@ei@lC_DpGeIxDoFhEgHbE_HlDuH`GuNzAiEb@mAjVou@rOec@nFiSjCgQ^oLKuHo@eNWgFIqAKwBMsCa@gFg@cEwEgc@qAgM_BsQuAcPCSOiBwEkp@aAuLgCgZWuCkAiNwEyf@iF}a@_Fq`@_@eCU{BYoCSuByEyf@a@oGa@qGk@gJuAsO}@sJeEkc@IkAo@cHc@}Ek@{Fe@wE[cDu@{HmFik@}@oMyAcWeAgSw@uIi@uF_@{DoAoMeAiKi@uEq@sEk@yDkAaHiAqFmAsF}AeHqCgMkFuXkD}OUiAq@eDy@kDsFmOaBeCeDeEiEuF_DwD}C}DwCuD{AuBsAsBsAaC{@cBi@mAo@_By@}Bo@}Bi@uBa@sBW{BUwBQgCIoC?oCH}CH{BXmC^cCd@eCp@qBn@sBz@wBt@gBjAwBlAoBlEaIhE{HlB{ClC{D~DeGnGmJdSy\\fB{ChJoLtBkC`u@e~@pDo@hC[hCE|AVzAf@lA|Ap@dBN~CuAvCga@py@uQr_@qDnHeErIqB|DoOd[iBxD}EdKgClFoLtVaD`HuHbHeB`B}AhAeCpAwB~@}Br@uCt@eDl@qD`@_DXcDNeDD_DCqCGqEMsDMsEOeCGmDGiDCoEByDDsFNeWx@o]xE}UdD_UbDcNxBsLlBeLjBoMvBulNd`Coj@dJaSbDab@bJg[|EeLvB{EhAoEtA_DxAaDlBkCrBgCdCgDzDk@bCIdABfATf@Vd@vAfA`CpAlD~Ct`@lLlPzE^JjCx@vAb@l@RhDdAtThHnH`CfErA|MzCzJx@rH^~DCpEk@`DcA`As@dA{AdA}CoBwJwAiFqAcEuAkDoAgDsBkFoAgCkAiCcE{IoP_[sX_g@sPq[oD_G_LyQqA_CuCoF_B_DiFcKce@}}@kBsDgC}EaAmBqEiJIa@kCoKiVcb@oFiJsC}EkSu]iGqKcBuCwAcC_@q@{Z}i@uNwWm@gAYg@sMcV{IcPqFhAeATgDp@gZjGqDt@ob@zI{s@bOeB^}AZcLoSaE~@aATOB_^fIwt@xO]HkAVcDp@qCl@QDe@JozAj[gGpAyOhDyWzF{n@jMuY~F{Dv@i]hHcsAxXYFq{@jQgCh@}Dx@gOrB_PxBuFt@{KtA}Gz@gH~@if@dG_fA`NcEb@sDf@yAPwFt@ax@dK{@iCSo@uToo@M[i@gBw^|DaNxAyC\\kTbCqQ`GsAfAiA~@uCmDiBeCu@o@eDuCuAaASO{F_Es@g@i@c@mFmCs@]qDoB{EsAsHqB{Aa@m]gI_HgCeGsBsCaB{HkEyI_FoQ}JsLqG}DuBoBgAoAe@gD_BaF_Cm@UqMuE`A}CVs@rC{P",
+        "via": [
+          "Vimy Place",
+          "Booth Street",
+          "Wellington Street",
+          "Pont du Portage Bridge",
+          "Boulevard Maisonneuve",
+          "Boulevard Fournier",
+          "Autoroute de la Gatineau",
+          "Pont Macdonald-Cartier Bridge",
+          "Boteler Street",
+          "Sussex Drive",
+          "John Street",
+          "Charles Street",
+          "Crichton Street",
+          "Vaughan Street",
+          "MacKay Street",
+          "Beechwood Avenue",
+          "Champlain Avenue"
+        ]
+      },
+      {
+        "seconds": 850.6,
+        "meters": 9998.6,
+        "path": "pijloCop_suAgK_Bwl@gIiAQcAMuEw@wQ``@k@rAc@|@iA~ByBfEuA|Be@v@yDnHmG~LgC~EiGhMkJ`ReUlf@gErJoOb[wLpU_OfWs@fAcC|AiFlCoFeBwKsD_`@}LqUwHiEwAuC_AeBk@mO}EgAc@mFwBo@U}BuAc@[mCaCwEoEeE_FgGaIwF_IaA_BeRwWgL_JwC}BgAy@gGqDuFkCmGcCgH}Bi`@uKaCw@uFqBwFkB{Ag@wy@qXgImCkGsBuc@}N}i@sQm@ScBm@cBi@}@Wgn@gS{S}GuPqFyDoAeDeAyg@cP{ZwJwIoCmIuCiZiK}CeAqEyA}m@kSs_@eMci@gQ{C}@cDkAe^mLqC_Aon@mSsE{A_TaHuE{AaCvC}[h`@uG~Hg@n@iArAqA`Ba@`@oYt]cBpBgBvBuGnIwSlVeFhGoItKeJrLiBlB_BfBeJtKaRnT{@bAsDlE_\\n`@gBvB}ApBsLvNyOnRe@h@kBvByQpToFrGoB`CoAzA{AjBmNvPwQrTsLtNc_@`d@{OnRoB~BgBvBeMjOwKtMoAzAsA~AiJbLmKhMcItJcLdNwA`BaBpBgFhGgFlGiArAuAbBwF|GsJjLwBjCyGjEqDlE_Xr[yCp@}BRaDBiA_@_QqFip@wSg\\kKiDaAwGoBgMeIeJaEqfA{a@qJkDiOiF}h@oRmwAq\\ax@kQmr@iQ{VuHECwFiB}FmBEAyd@gPanFonBmIyCusAof@_EyAkN{EyZ_KyRsFiRoEun@{L_JqAwKuAcJcAwEi@uHo@mKaA_Ku@oIi@oIa@qI_@{IYoHQ_HKiIG{IEcV\\kf@hAop@|Dw[zBmf@hDkLz@}DRkQ~@}AHoNn@}ITuJToKJgLHiLAsLQ{HMuKUcNa@iNe@cKi@si@kB}e@I}]k@sf@i@{j@kAkXWoXt@uGb@uG|@yEx@uElAaElAkDpAmE|AqDnB{CdBaHhFqNvJkKzFmD|AsFrB}KxA{Gd@aGRuj@vAsDFsIZc@aDsAcROcGFeJv@sUx@gWh@iOb@cOl@{WX_LfBy`@l@sJr@mHX{A`@mBv@cEpBoHzBsH~O}^fCkDpCaDlCuClCyCrHyGvHkF~CqBpEoCnFqChGyCjEqCnGyClY}J~OoEjVqHxUeHzQiFfFyA~E{AhEuAnEcBvD_BdDwApDoBvC_B|@e@~DyBvB_B`FsD`DcChB{A|@w@xCuCjDoD~C{DfCiDhBuCdB_DjBsDzAoDlAyC|A_EjAmEzAkI|@qGp@wDr@sEFc@Z{Bd@yCb@oC`EkW~BeO|My}@zAcL~AePpDo`@VsC`@eDTmBl@kGh@}DJu@nAaGbTu}@tGcWfCwK`ByHjBgJtFu[jEwX`EySj@wCZkBXyAf@iCtBmKjDuQpB{Kd@_HvBeKfCcKbBaGnBqGpCcHnBqEnF{I|BiEbCmE`G_JfOcUhMqMxMwMr@w@~DkElEiDdAw@nMsJhLyI~DqCvByAvHmE~NgJtFoDpYaPfZoNlR{HlN{F`CaAzB}@nC_AvRwG~EiBnDgAlJuC~MuDdQkEhQkEdR_E~RqDzAWrIsA|HoAxQaCxRaC~WqCv]yCvtCeS|NgAhCSl[aC|NqAxWmCjPyB~UuCxHmArCk@|C}@rDiArBi@lFaCyB{BuAcBkGyIyKoOkLePyCoDuCmDiBeCu@o@eDuCuAaASO{F_Es@g@i@c@mFmCs@]qDoB{EsAsHqB{Aa@m]gI_HgCeGsBsCaB{HkEyI_FoQ}JsLqG}DuBoBgAoAe@gD_BaF_Cm@UqMuE`A}CVs@rC{P",
+        "via": [
+          "Vimy Place",
+          "Booth Street",
+          "Albert Street",
+          "Slater Street",
+          "O'Connor Street",
+          "Isabella Street",
+          "Highway 417",
+          "Riverside Drive",
+          "promenade Vanier Parkway",
+          "Vanier Parkway",
+          "Beechwood Avenue",
+          "Champlain Avenue"
+        ]
+      }
+    ]
   }
 };
 

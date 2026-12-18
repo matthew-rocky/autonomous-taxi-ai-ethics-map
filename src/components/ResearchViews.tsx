@@ -10,6 +10,7 @@ import {
   ClipboardList,
   Download,
   FileText,
+  Footprints,
   Layers3,
   Map,
   Route,
@@ -34,6 +35,12 @@ interface Trip {
   walkMinutes: number | null;
   estimatedWalk: boolean;
   isDirect: boolean;
+  blocked: boolean;
+  via: string | null;
+  routeCount: number;
+  clearCount: number;
+  zoneHits: number;
+  walkEntersZone: boolean;
 }
 
 interface ResearchProps {
@@ -54,10 +61,11 @@ const titles = {
 };
 const radius = Math.round(RISK_RADIUS_KM * 1000);
 
-function Badge({ level }: { level: ConfidenceLevel }) {
+function Badge({ level, destination }: { level: ConfidenceLevel; destination?: boolean }) {
   return (
     <span className={"rv-badge rv-" + level}>
       <i />
+      {destination ? "Destination · " : ""}
       {levels[level]}
     </span>
   );
@@ -85,6 +93,56 @@ function Panel({
   );
 }
 
+function routeReview(trip: Trip) {
+  const hasRoute = trip.routeCount > 0;
+  const status = trip.blocked ? "Route blocked" : hasRoute ? "Drive avoids flagged zones" : "Route unavailable";
+  const road = trip.blocked
+    ? `The selected route intersects ${trip.zoneHits} flagged ${trip.zoneHits === 1 ? "zone" : "zones"}. The taxi cannot drive this route. Driving preview is disabled.`
+    : hasRoute
+      ? "Destination confidence is assessed separately from the drive."
+      : "No road route has been confirmed. Zone crossings cannot be assessed.";
+  const options = hasRoute
+    ? `${trip.clearCount} clear ${trip.clearCount === 1 ? "route" : "routes"} out of ${trip.routeCount} checked.`
+    : "No driving options available.";
+  const walk = trip.walkEntersZone
+    ? trip.estimatedWalk
+      ? "The estimated walk may enter a flagged zone. Confirm the pedestrian route with the rider."
+      : "The walking path enters a flagged zone. Review the walk with the rider before choosing this stop."
+    : trip.estimatedWalk
+      ? "The walk is a straight-line estimate. Its actual exposure to flagged zones is unknown."
+      : trip.walkMeters == null
+        ? "No walking route has been confirmed."
+        : trip.walkMeters === 0
+          ? "No separate walking leg."
+          : "The mapped walking path avoids the flagged zones.";
+  return { status, road, options, walk };
+}
+
+function RouteReview({ trip }: { trip: Trip }) {
+  const { status, road, options, walk } = routeReview(trip);
+  return (
+    <section className="rv-panel rv-wide rv-route-review">
+      <div>
+        <h2 className={trip.blocked ? "rv-blocked" : ""}>
+          <Route />
+          {status}
+        </h2>
+        {trip.via && <p className="rv-corridor">Via {trip.via}</p>}
+        <p>
+          {road} {options}
+        </p>
+      </div>
+      <div>
+        <h2 className={trip.walkEntersZone ? "rv-walk-warning" : ""}>
+          <Footprints />
+          Walk to destination
+        </h2>
+        <p>{walk}</p>
+      </div>
+    </section>
+  );
+}
+
 function narrative({ analysis, trip }: ResearchProps) {
   const e = analysis.evaluation;
   const reason = e.incidentCount
@@ -94,22 +152,29 @@ function narrative({ analysis, trip }: ResearchProps) {
     trip.walkMeters && trip.walkMinutes
       ? `That leaves ${trip.estimatedWalk ? "an estimated " : ""}${formatMeters(trip.walkMeters)} on foot, about ${trip.walkMinutes} ${trip.walkMinutes === 1 ? "minute" : "minutes"}. Check that the rider can make the walk.`
       : "Check that the rider can reach the destination from the stop.";
-  const advice =
-    e.confidence.level === "white"
-      ? "Keep the requested destination and check curb access on arrival."
-      : trip.recommended && !trip.isDirect && trip.distanceKm != null
-        ? `The proposed stop is ${trip.stop}. ${walkText}`
-        : trip.recommended
-          ? `Consider ${trip.recommended} as an alternative. Ask whether the remaining walk works for the rider.`
-          : "Review the stop with the rider. No alternative has been confirmed.";
+  const advice = trip.blocked
+    ? trip.clearCount > 0
+      ? "Route blocked. Choose a different driving route that avoids flagged zones, or change the stop."
+      : "Route blocked. None of the routes to this stop avoid the flagged zones. Choose a different stop or pickup."
+    : !trip.routeCount
+      ? "Confirm a driving route before reviewing this stop."
+      : e.confidence.level === "white"
+        ? "Keep the requested destination and check curb access on arrival."
+        : trip.recommended && !trip.isDirect && trip.distanceKm != null
+          ? `The proposed stop is ${trip.stop}. ${walkText}`
+          : trip.recommended
+            ? `Consider ${trip.recommended} as an alternative. Ask whether the remaining walk works for the rider.`
+            : "Review the stop with the rider. No alternative has been confirmed.";
   const zone = e.insideZone
     ? "Inside a flagged zone"
     : e.nearZone
       ? "Near a flagged zone"
       : "Outside flagged zones";
-  const override = e.confidence.overrideRequired
-    ? "An operator would need to justify stopping at the original destination."
-    : "No operator override is required.";
+  const override = trip.blocked
+    ? "Reviewing the destination cannot authorize a blocked driving route."
+    : e.confidence.overrideRequired
+      ? "An operator would need to justify stopping at the original destination."
+      : "No destination override is required.";
   return { reason, advice, zone, override };
 }
 
@@ -131,7 +196,7 @@ function tripRows(trip: Trip) {
     ["Requested destination", trip.requested],
     ["Selected stop", trip.stop],
     ...(trip.recommended && trip.recommended !== trip.stop ? [["Suggested stop", trip.recommended]] : []),
-    ["Drive", drive || "Unavailable"],
+    [trip.blocked ? "Excluded drive" : "Drive", drive || "Unavailable"],
     [
       "Walk to destination",
       walk
@@ -175,7 +240,7 @@ function Assessment(props: ResearchProps) {
         <div>
           <div className="rv-headline">
             <h2>{trip.requested}</h2>
-            <Badge level={e.confidence.level} />
+            <Badge level={e.confidence.level} destination />
           </div>
           <p>{advice}</p>
           <button className="rv-link" onClick={() => onView("brief")}>
@@ -194,6 +259,7 @@ function Assessment(props: ResearchProps) {
           </div>
         </div>
       </section>
+      <RouteReview trip={trip} />
       <Panel title="Evidence at the destination" icon={<Signal />}>
         <p>{reason}</p>
         <p className="rv-note">
@@ -260,7 +326,10 @@ function Assessment(props: ResearchProps) {
           ))}
         </div>
       </Panel>
-      <Panel title="Operator responsibilities" icon={<ClipboardList />}>
+      <Panel
+        title={trip.blocked ? "Destination policy for a future clear route" : "Operator responsibilities"}
+        icon={<ClipboardList />}
+      >
         <Policy analysis={analysis} />
       </Panel>
     </div>
@@ -364,6 +433,7 @@ function Brief(props: ResearchProps) {
   const e = analysis.evaluation;
   const decision = narrative(props);
   const rows = tripRows(trip);
+  const review = routeReview(trip);
   // Include evidence without copying free-form rider notes into downloads.
   const evidence = localReports(analysis).map((i) => ({
     type: i.incidentType,
@@ -378,6 +448,8 @@ function Brief(props: ResearchProps) {
     scenario: analysis.scenarioName,
     trip,
     confidence: levels[e.confidence.level],
+    confidenceScope: "Requested destination",
+    routeReview: review,
     evidence,
     signalScore: e.score,
     reportCount: e.incidentCount,
@@ -385,6 +457,7 @@ function Brief(props: ResearchProps) {
     radiusMeters: radius,
     ...decision,
     operatorOverrideRequired: e.confidence.overrideRequired,
+    operatorOverrideScope: "Destination only. A blocked driving route remains excluded.",
     policy: e.governanceChecklist,
     considerations: e.categoryBreakdown,
     stakeholders: e.stakeholderImpacts,
@@ -395,7 +468,13 @@ function Brief(props: ResearchProps) {
     "Simulated trip · " + plain(analysis.scenarioName),
     "## Trip",
     ...rows.map(([k, v]) => "- " + k + " — " + plain(v)),
-    "## Decision",
+    "## " + review.status,
+    ...(trip.via ? ["Via " + plain(trip.via)] : []),
+    review.road,
+    review.options,
+    "## Walk to destination",
+    review.walk,
+    "## Destination assessment",
     levels[e.confidence.level] + " · " + decision.zone + " · Weighted signal score " + e.score.toFixed(2),
     decision.reason,
     plain(decision.advice),
@@ -404,7 +483,7 @@ function Brief(props: ResearchProps) {
       (i) =>
         `- ${plain(i.type)} · ${i.distanceMeters} m · Severity ${i.severity}/5 · ${i.verified ? "Verified" : "Unverified"}`,
     ),
-    "## Operator responsibilities",
+    trip.blocked ? "## Destination policy for a future clear route" : "## Operator responsibilities",
     ...e.governanceChecklist.map((x) => "- " + x.status + " — " + x.detail),
     "## Considerations",
     ...e.categoryBreakdown.map((x) => "- " + x.name + " — " + x.score + "/100"),
@@ -418,7 +497,7 @@ function Brief(props: ResearchProps) {
         <div>
           <div className="rv-headline">
             <h2>{trip.requested}</h2>
-            <Badge level={e.confidence.level} />
+            <Badge level={e.confidence.level} destination />
           </div>
           <p>Export the current trip, evidence summary and operator responsibilities.</p>
         </div>
@@ -431,6 +510,7 @@ function Brief(props: ResearchProps) {
           </button>
         </div>
       </section>
+      <RouteReview trip={trip} />
       <Panel title="Trip details" icon={<Route />}>
         <Facts rows={rows} />
       </Panel>
@@ -450,7 +530,11 @@ function Brief(props: ResearchProps) {
           </div>
         </div>
       </Panel>
-      <Panel title="Operator responsibilities" icon={<ClipboardList />} wide>
+      <Panel
+        title={trip.blocked ? "Destination policy for a future clear route" : "Operator responsibilities"}
+        icon={<ClipboardList />}
+        wide
+      >
         <Policy analysis={analysis} />
       </Panel>
     </div>
@@ -507,9 +591,7 @@ function Framework({ analysis, trip, onView }: ResearchProps) {
         {lens === 0 && (
           <>
             <h2>Whose priorities shape the stop?</h2>
-            <p>
-              Choose a person to explore what changes when a taxi moves its stop away from {trip.requested}.
-            </p>
+            <p>Choose a person to explore what changes when a taxi moves its stop away from {trip.requested}.</p>
             <div className="rv-people">
               <div>
                 {participants.map(([name], i) => (
@@ -533,16 +615,13 @@ function Framework({ analysis, trip, onView }: ResearchProps) {
           <>
             <h2>What does a cautious guide do differently?</h2>
             <p>
-              A taxi that acts like an autopilot treats arrival as a routing task. A guide also asks what
-              happens after the door opens.
+              A taxi that acts like an autopilot treats arrival as a routing task. A guide also asks what happens
+              after the door opens.
             </p>
             <Facts
               rows={[
                 ["Autopilot", "Find the closest reachable road to " + trip.requested + "."],
-                [
-                  "Cautious guide",
-                  "Explain the evidence and ask the rider about the last stretch of the trip.",
-                ],
+                ["Cautious guide", "Explain the evidence and ask the rider about the last stretch of the trip."],
                 [
                   "Current trip",
                   trip.recommended

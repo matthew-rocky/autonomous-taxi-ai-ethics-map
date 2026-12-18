@@ -1,0 +1,337 @@
+[data-route-state="selected"] {
+  --path: #398aff;
+  --rd-ink: var(--blue);
+}
+[data-route-state="other"] {
+  --path: #af9aff;
+  --rd-ink: #c8b8ff;
+}
+[data-route-state="blocked"] {
+  --path: #ff747b;
+  --rd-ink: var(--red);
+}
+[data-theme="glass-light"] [data-route-state="other"] {
+  --path: #8161cf;
+  --rd-ink: #6740ad;
+}
+.rd-strip,
+.rd-heading,
+.rd-open span,
+.rd-tray,
+.rd-tray button,
+.rd-list button,
+.rd-badge,
+.rc-replanned {
+  display: flex;
+  align-items: center;
+}
+.rd-strip {
+  position: absolute;
+  bottom: 29px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  pointer-events: auto;
+  max-width: calc(100% - 132px);
+  width: max-content;
+  gap: 7px;
+  padding: 7px;
+  background: var(--float);
+  border: 1px solid color-mix(in srgb, var(--muted) 25%, transparent);
+  box-shadow:
+    0 6px 24px #02081733,
+    0 1px 4px #02081733;
+  border-radius: 17px;
+  backdrop-filter: blur(15px);
+  text-align: left;
+}
+.rd-open {
+  padding: 0 8px;
+  white-space: nowrap;
+  text-align: left;
+  flex: none;
+  height: 48px;
+}
+.rd-open span {
+  font-size: 13px;
+  font-weight: 625;
+  gap: 6px;
+}
+.rd-open span svg {
+  color: var(--blue);
+}
+.rd-open small {
+  display: block;
+  padding-top: 3px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.rd-open small.has-blocked {
+  color: var(--red);
+}
+.rd-tray {
+  gap: 6px;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 1px;
+}
+.rd-tray button,
+.rd-list button {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  gap: 10px;
+  text-align: left;
+  border-radius: 10px;
+  padding: 6px 15px 6px 10px;
+  flex: none;
+}
+.rd-tray button[aria-pressed="true"],
+.rd-list button[aria-pressed="true"] {
+  background: var(--blue-soft);
+  border-color: var(--path);
+}
+.rd-tray button:hover,
+.rd-list button:enabled:hover {
+  border-color: var(--path);
+}
+.rd-tray button:focus-visible {
+  outline-offset: -3px;
+}
+.rd-index,
+.rd-pin {
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 715;
+  border-radius: 50%;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  background: color-mix(in srgb, var(--path) 18%, var(--surface));
+  color: var(--rd-ink);
+}
+[data-route-state="selected"] .rd-index {
+  color: white;
+  background: #236ae9;
+}
+.rd-metrics {
+  display: grid;
+  white-space: nowrap;
+  line-height: 1.35;
+}
+.rd-metrics strong {
+  font-weight: 645;
+  font-size: 14px;
+}
+.rd-metrics small,
+.rd-body small {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+[data-route-state="blocked"] .rd-metrics small,
+.rd-body .rd-badge {
+  color: var(--rd-ink);
+}
+.rd-list {
+  display: grid;
+  gap: 7px;
+}
+.rd-list .rd-heading {
+  justify-content: space-between;
+  margin: 4px 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.rd-list .rd-heading h3 {
+  margin: 0;
+  font-size: 14px;
+  color: var(--ink);
+}
+.rd-list button {
+  gap: 12px;
+  padding: 10px 12px;
+  background: var(--page);
+}
+.rc-app .rd-list button:disabled {
+  opacity: 1;
+}
+.rd-list .rd-body {
+  display: grid;
+  min-width: 0;
+  flex: 1;
+  gap: 2px;
+}
+.rd-body strong {
+  font-size: 13.5px;
+  overflow-wrap: anywhere;
+  font-weight: 615;
+}
+.rd-badge {
+  gap: 5px;
+}
+.rd-picked {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--blue);
+}
+.rc-modal .rd-list p {
+  font-size: 12px;
+  line-height: 1.48;
+  margin: 3px 0;
+}
+.rd-pin {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  border: 2px solid #fffe;
+  z-index: 3;
+  box-shadow: 0 2px 6px #030b1c73;
+  background: #7453d5;
+  color: #fff;
+  width: 25px;
+  height: 25px;
+  font-size: 11.5px;
+}
+.rd-pin[data-route-state="selected"] {
+  background: #1f70f0;
+}
+.rd-pin[data-route-state="blocked"] {
+  background: #bd3b4e;
+}
+.rd-pin:hover {
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--path) 35%, transparent);
+}
+.rc-replanned {
+  font-size: 12px;
+  gap: 7px;
+  color: var(--green);
+  margin-top: 11px;
+}
+.rc-app .rc-primary.blocked {
+  background: var(--subtle);
+  color: var(--red);
+  opacity: 1;
+  box-shadow: none;
+}
+.rc-map .rd-strip + .rc-legend {
+  display: none;
+}
+@media (max-width: 780px) {
+  .sheet-normal .rc-replanned,
+  .sheet-full .rd-strip {
+    display: none;
+  }
+}
+@container (max-width:750px) {
+  .rd-strip {
+    max-width: calc(100% - 34px);
+    padding: 5px;
+    gap: 4px;
+    bottom: 26px;
+    border-radius: 14px;
+  }
+  .rd-open {
+    padding: 0 6px;
+  }
+  .rd-open span {
+    font-size: 12px;
+    gap: 3px;
+  }
+  .rd-tray button {
+    padding: 6px 9px;
+    gap: 7px;
+  }
+  .rd-tray {
+    gap: 4px;
+  }
+  .rd-index {
+    width: 22px;
+    height: 22px;
+    font-size: 11px;
+  }
+  .rd-metrics strong {
+    font-size: 13px;
+  }
+  .rd-strip ~ .rc-north {
+    display: none;
+  }
+}
+@container (max-width:535px) {
+  .rd-strip {
+    max-width: calc(100% - 18px);
+    bottom: 22px;
+    gap: 2px;
+    padding: 4px;
+  }
+  .rd-open {
+    height: 40px;
+    padding: 0 5px;
+  }
+  .rd-open span {
+    font-size: 11.5px;
+    gap: 2px;
+  }
+  .rd-open span svg:first-child {
+    display: none;
+  }
+  .rd-open small {
+    font-size: 10px;
+    padding-top: 1px;
+  }
+  .rd-metrics strong {
+    font-size: 12px;
+  }
+  .rd-metrics small {
+    font-size: 10px;
+  }
+  .rd-tray button {
+    padding: 4px 7px;
+    gap: 5px;
+  }
+  .rd-index {
+    width: 19px;
+    height: 19px;
+    font-size: 10px;
+  }
+  .rd-pin {
+    width: 21px;
+    height: 21px;
+    font-size: 10px;
+  }
+  .rd-tray {
+    scrollbar-width: none;
+  }
+}
+@container (max-width:362px) {
+  .rd-tray button {
+    padding-inline: 4px;
+    gap: 3px;
+  }
+  .rd-open {
+    padding: 0 2px;
+  }
+  .rd-metrics small {
+    font-size: 9.5px;
+  }
+}
+
+.rc-legend .walk-key.flagged {
+  --green: var(--amber);
+}
+.rc-legend .drive-key.blocked {
+  background: none;
+  border-top: 3px dashed var(--red);
+  border-radius: 0;
+}
+.rc-tag.stop.blocked span {
+  color: var(--red);
+}
+.rc-pin.stop.blocked,
+.rc-road-dot.blocked {
+  background: #b02a41;
+  color: white;
+  border-color: white;
+  box-shadow:
+    0 0 0 5px #fa36663d,
+    0 1px 8px #29091870;
+}

@@ -37,12 +37,15 @@ import {
   X,
   type LucideIcon,
 } from "lucide-react";
+import { RouteList, routeName } from "@/components/RouteChoices";
+import { measureZones, insideZone } from "@/lib/avoidance";
 import { TripMap } from "@/components/TripMap";
 import { PlacePicker } from "@/components/PlacePicker";
 import { TripReport } from "@/components/TripReport";
 import { ResearchViews } from "@/components/ResearchViews";
 import {
   asPoint,
+  champlain,
   confidenceNames,
   coordLabel,
   distanceLabel,
@@ -153,14 +156,19 @@ export default function App() {
   const [view, setView] = useState<ViewMode>("map");
   const [dialog, setDialog] = useState<DialogName | null>(null);
   const [pickup, setPickup] = useState(origin);
-  const [dropoff, setDropoff] = useState(() => asPoint(cases[0].destination));
+  const [dropoff, setDropoff] = useState(() =>
+    new URLSearchParams(location.search).get("trip") === "champlain"
+      ? champlain
+      : asPoint(cases[0].destination),
+  );
   const [additions, setAdditions] = useState<MapReport[]>([]);
   const [resolved, setResolved] = useState<string[]>([]);
   const [selectedReport, setSelectedReport] = useState("");
   const [area, setArea] = useState<RoutePoint | null>(null);
   const [placing, setPlacing] = useState<MapPlacementMode | null>(null);
   const [direct, setDirect] = useState(false);
-  const [choice, setChoice] = useState("safest");
+  const [choice, setChoice] = useState("");
+  const [inspectDirect, setInspectDirect] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [keepView, setKeepView] = useState<GeoPoint | null>(null);
   const [collapsed, setCollapsed] = useState(false);
@@ -193,7 +201,7 @@ export default function App() {
   );
   const e = analysis.evaluation;
   const level = e.confidence.level;
-  const known = useMemo(() => findAlternative(selected), [selected]);
+  const known = useMemo(() => findAlternative(selected, pickup), [selected, pickup]);
   const same = gapMeters(from, requested) < 4;
   const shouldFind = !known && level !== "white" && !same;
   useEffect(() => {
@@ -214,21 +222,52 @@ export default function App() {
   }, [shouldFind, pickup, dropoff, reports, retry]);
   const found = dynamic?.key === reports && dynamic.from === pickup ? dynamic : undefined;
   const proposed = same ? null : (known ?? (shouldFind ? (found?.point ?? null) : null));
-  const original = useRoad(pickup, dropoff, reports, retry);
-  const alternative = useRoad(pickup, proposed, reports, retry);
-  const altRoad = alternative.result?.options[0] ?? null;
-  const eligible = !!altRoad && isImprovement(altRoad.dropoffPoint, analysis);
-  const suggested = eligible && proposed ? proposed : null;
-  const useAlt = !!suggested && !direct;
+  const original = useRoad(pickup, dropoff, reports, retry, selected.zones);
+  const alternative = useRoad(pickup, proposed, reports, retry, selected.zones);
+  const altOptions = useMemo(
+    () => (alternative.result?.options ?? []).filter((r) => isImprovement(r.dropoffPoint, selected)),
+    [alternative.result, selected],
+  );
+  const altRoad = altOptions.find((r) => !r.blocked) ?? null;
+  const suggested = altRoad && proposed ? proposed : null;
+  const closest = original.result?.options[0] ?? null;
+  const mustReroute = !!closest?.blocked && !original.loading;
+  const useAlt = !!suggested && (!direct || (mustReroute && !inspectDirect));
   const target = useAlt ? suggested : dropoff;
   const routeData = useAlt ? alternative : original;
-  const options = (routeData.result?.options ?? []).filter(
-    (option) => !useAlt || isImprovement(option.dropoffPoint, analysis),
+  const options = useMemo(
+    () => (useAlt ? altOptions : (original.result?.options ?? [])),
+    [useAlt, altOptions, original.result],
   );
-  const road = options.find((r) => r.id === choice) ?? options[0] ?? null;
-  const directWalk = useWalk(useAlt ? (original.result?.options[0] ?? null) : road, dropoff, dropoff);
-  const altWalk = useWalk(useAlt ? road : eligible ? altRoad : null, proposed ?? dropoff, dropoff);
+  const road =
+    options.find((r) => r.routeKey === choice && !r.blocked) ??
+    options.find((r) => !r.blocked) ??
+    options[0] ??
+    null;
+  const blocked = !!road?.blocked;
+  const blockedCount = options.filter((r) => r.blocked).length;
+  const driveAllowed = !!road && !blocked && !routeData.loading;
+  const pickupInZone = road && insideZone(road.pickupPoint, analysis.zones);
+  const stopInZone = road && insideZone(road.dropoffPoint, analysis.zones);
+  const fitDetours = keepView === dropoff && !routeData.loading && options.length > 1;
+  const reason = routeData.loading
+    ? "Checking detours around flagged zones…"
+    : pickupInZone
+      ? "Pickup is in a flagged area. Choose a different pickup."
+      : stopInZone
+        ? suggested
+          ? "The closest stop is in a flagged zone. Use the suggested stop."
+          : "The stop is in a flagged area. Choose a different drop-off."
+        : "No route found outside the flagged zones. Try another stop.";
+  const directDrive = useAlt ? closest : road;
+  const suggestedDrive = useAlt ? road : altRoad;
+  const directWalk = useWalk(directDrive, dropoff, dropoff);
+  const altWalk = useWalk(suggestedDrive, proposed ?? dropoff, dropoff);
   const walk = useAlt ? altWalk : directWalk;
+  const walkEntersZone = !!walk && measureZones(walk.routePath, analysis.zones, 0).zoneHits > 0;
+  const walkWarning = walk?.isEstimated
+    ? "The estimated walk may enter a flagged zone."
+    : "The walk enters a flagged zone.";
   const finding = (shouldFind && !found) || alternative.loading;
   const stop = road
     ? road.dropoffPoint.label === "Nearby road"
@@ -242,6 +281,12 @@ export default function App() {
   const stopLabel = useAlt && road && road.dropoffGapMeters < 4 ? target.label : stop;
   const isCustom = analysis.scenarioName === "Custom trip" || gapMeters(from, origin) > 1;
   const trip = {
+    blocked,
+    via: road?.viaLabel ?? null,
+    routeCount: options.length,
+    clearCount: options.length - blockedCount,
+    zoneHits: road?.zoneHits ?? 0,
+    walkEntersZone,
     pickup: from.label,
     requested: requested.label,
     stop: stopLabel,
@@ -276,7 +321,8 @@ export default function App() {
     setView(next);
   }
   function refresh(manual = false, keepMap: GeoPoint | null = null) {
-    setChoice("safest");
+    setChoice("");
+    setInspectDirect(false);
     setDirect(manual);
     setKeepView(keepMap);
     setSheet("normal");
@@ -297,8 +343,7 @@ export default function App() {
   function choose(kind: "pickup" | "dropoff", point: RoutePoint) {
     if (kind === "pickup") setPickup(point);
     else setDropoff(point);
-    // Keep a custom request on the requested road until the rider explicitly
-    // switches to an alternative. Preserve the user's map position between pins.
+    // Prefer the requested stop for a custom trip if reachable. Preserve the map between pins.
     refresh(true, point.source === "map" ? point : null);
     notify(kind === "pickup" ? "Pickup set" : "Drop-off set");
   }
@@ -326,10 +371,12 @@ export default function App() {
     open("report");
   }
   function compareStop(useDirect: boolean) {
+    if (useDirect === !useAlt) return;
     setKeepView(null);
     panel.current?.scrollTo(0, 0);
     setDirect(useDirect);
-    setChoice("safest");
+    setChoice("");
+    setInspectDirect(useDirect);
     setPlaying(false);
     setSheet("normal");
     setFit((f) => f + 1);
@@ -339,7 +386,19 @@ export default function App() {
     refresh(direct);
     notify("Report added to this simulation");
   }
+  function chooseRoute(option: RoadOption) {
+    if (option.blocked) {
+      open("route");
+      return;
+    }
+    setPlaying(false);
+    setChoice(option.routeKey);
+    setKeepView(null);
+    setFit((n) => n + 1);
+    setSheet("normal");
+  }
   function play() {
+    if (!driveAllowed) return;
     setKeepView(null);
     setPlaying((v) => !v);
     setSheet(playing ? "normal" : "peek");
@@ -355,7 +414,7 @@ export default function App() {
   }, [placing]);
   useEffect(() => {
     setPlaying(false);
-  }, [road, walk]);
+  }, [road]);
   useEffect(() => () => clearTimeout(timer.current), []);
   function shiftSheet(evt: ReactPointerEvent<HTMLButtonElement>) {
     if (!drag.current) return;
@@ -375,9 +434,19 @@ export default function App() {
     </button>
   ));
   const previewButton = (
-    <button className="rc-primary" disabled={!road || !!placing} onClick={play}>
+    <button
+      className={"rc-primary" + (blocked ? " blocked" : "")}
+      disabled={!driveAllowed || !!placing}
+      onClick={play}
+    >
       {playing ? <Square size={15} fill="currentColor" /> : <Play size={15} fill="currentColor" />}
-      {playing ? "Stop preview" : "Preview trip"}
+      {playing
+        ? "Stop preview"
+        : routeData.loading && blocked
+          ? "Rerouting…"
+          : blocked
+            ? "Drive blocked"
+            : "Preview trip"}
     </button>
   );
 
@@ -547,24 +616,29 @@ export default function App() {
                     Why? <ArrowRight size={14} />
                   </button>
                 </div>
-                <button className={"rc-warning " + level} onClick={() => reportList()}>
-                  {level === "white" ? <ShieldCheck size={22} /> : <ShieldAlert size={22} />}
+                <button className={"rc-warning " + (blocked ? "red" : level)} onClick={() => reportList()}>
+                  {!blocked && level === "white" ? <ShieldCheck size={22} /> : <ShieldAlert size={22} />}
                   <span>
-                    <b>{confidenceNames[level]}</b>
+                    <b>{blocked ? "Drive blocked" : confidenceNames[level]}</b>
                     <small className="rc-count">
-                      {e.incidentCount} {e.incidentCount === 1 ? "report" : "reports"} within 480 m of
-                      destination
+                      {blocked
+                        ? reason
+                        : e.incidentCount +
+                          (e.incidentCount === 1 ? " report" : " reports") +
+                          " within 480 m of destination"}
                     </small>
                     <small className="rc-short-note">
-                      {!useAlt && level === "red" && road
-                        ? "Operator review required"
-                        : useAlt && e.insideZone
-                          ? "The walk still enters the zone"
-                          : e.incidentCount === 0 && e.nearZone
-                            ? "Close to a flagged area"
-                            : e.incidentCount +
-                              (e.incidentCount === 1 ? " report" : " reports") +
-                              " within 480 m"}
+                      {blocked
+                        ? reason
+                        : !useAlt && level === "red" && road
+                          ? "Operator review required"
+                          : walkEntersZone
+                            ? walkWarning
+                            : e.incidentCount === 0 && e.nearZone
+                              ? "Close to a flagged area"
+                              : e.incidentCount +
+                                (e.incidentCount === 1 ? " report" : " reports") +
+                                " within 480 m"}
                     </small>
                   </span>
                   <ChevronRight size={16} />
@@ -593,13 +667,20 @@ export default function App() {
                       <ChevronRight size={17} />
                     </div>
                     <p>
-                      {useAlt
-                        ? e.insideZone
-                          ? "The taxi stops outside the zone. The walk still enters it."
-                          : "The model rates this stop more favorably. Check the walk with the rider."
-                        : road.dropoffGapMeters > 4
-                          ? Math.round(road.dropoffGapMeters) + " m from the requested pin in a straight line."
-                          : "The road reaches the selected location."}
+                      {blocked
+                        ? road.dropoffGapMeters > 4
+                          ? Math.round(road.dropoffGapMeters) + " m from the requested pin. Drive blocked."
+                          : "For comparison only. The taxi will not drive this route."
+                        : walkEntersZone && (!e.insideZone || walk?.isEstimated)
+                          ? walkWarning
+                          : useAlt
+                            ? walkEntersZone
+                              ? "The taxi stops outside the zone. The walk still enters it."
+                              : "The model rates this stop more favorably. Check the walk with the rider."
+                            : road.dropoffGapMeters > 4
+                              ? Math.round(road.dropoffGapMeters) +
+                                " m from the requested pin in a straight line."
+                              : "The road reaches the selected location."}
                     </p>
                     <RouteFacts road={road} walk={walk} />
                   </button>
@@ -617,14 +698,19 @@ export default function App() {
                     )}
                   </div>
                 )}
+                {!blocked && blockedCount > 0 && (
+                  <small className="rc-replanned">
+                    <ShieldCheck size={16} />
+                    {blockedCount === 1 ? "1 route excluded" : blockedCount + " routes excluded"} · Drive avoids
+                    all zones
+                  </small>
+                )}
                 {finding && <small className="rc-caption">Checking other stopping points…</small>}
                 {!finding && !suggested && level !== "white" && !same && (
                   <small className="rc-caption">No higher-confidence stop confirmed nearby.</small>
                 )}
-                {!useAlt && level === "red" && road && (
-                  <small className="rc-caption rc-review">
-                    Preview only. This stop would need operator review.
-                  </small>
+                {!blocked && !useAlt && level === "red" && road && (
+                  <small className="rc-caption rc-review">This stop would need operator review.</small>
                 )}
               </div>
             </div>
@@ -649,13 +735,16 @@ export default function App() {
               from={from}
               requested={requested}
               road={road}
+              options={options}
+              chooseRoute={chooseRoute}
+              walkEntersZone={walkEntersZone}
               walk={walk}
               stop={stopLabel}
               zones={analysis.zones}
               reports={reports}
               suggested={useAlt}
               placing={placing}
-              keepView={keepView}
+              keepView={fitDetours ? null : keepView}
               loading={routeData.loading}
               onStartPlacement={startPlacement}
               onEdit={(kind) => open(kind)}
@@ -664,7 +753,7 @@ export default function App() {
               onReports={reportList}
               onRoute={() => open("route")}
               onReport={startReport}
-              playing={playing}
+              playing={playing && driveAllowed}
               onFinish={() => {
                 setPlaying(false);
                 setSheet("normal");
@@ -779,34 +868,44 @@ export default function App() {
               <p>
                 From <b>{from.label}</b> to <b>{requested.label}</b>
               </p>
-              {suggested && altRoad && (
-                <button className="rc-option" aria-pressed={!direct} onClick={() => compareStop(false)}>
+              {options.length > 0 && (
+                <RouteList options={options} active={road} onSelect={chooseRoute} pending={routeData.loading} />
+              )}
+              {blocked && <p className="rc-note">{reason}</p>}
+              {walkEntersZone && !blocked && (
+                <p className="rc-note">{walkWarning} Check the route with the rider.</p>
+              )}
+              {suggested && suggestedDrive && (
+                <button className="rc-option" aria-pressed={useAlt} onClick={() => compareStop(false)}>
                   <span>Suggested stop</span>
                   <b>{suggested.label}</b>
-                  <RouteFacts road={altRoad} walk={altWalk} />
+                  <RouteFacts road={suggestedDrive} walk={altWalk} />
                 </button>
               )}
-              {original.result && (
+              {directDrive && (
                 <button className="rc-option" aria-pressed={!useAlt} onClick={() => compareStop(true)}>
-                  <span>Closest road stop</span>
-                  <b>{original.result.options[0].dropoffPoint.label}</b>
-                  <RouteFacts road={original.result.options[0]} walk={directWalk} />
+                  <span>Closest road stop{directDrive.blocked ? " · Blocked" : ""}</span>
+                  <b>{directDrive.dropoffPoint.label}</b>
+                  <RouteFacts road={directDrive} walk={directWalk} />
                 </button>
               )}
               {road ? (
                 <>
                   <p>
-                    {useAlt
-                      ? "This stop has a higher confidence rating. The walk may still enter the flagged area. Check whether the distance and conditions work for the rider."
-                      : "The taxi heads toward the requested pin. The road may end before the requested pin."}
+                    {blocked
+                      ? "Crossing routes are shown for comparison only."
+                      : useAlt
+                        ? "This stop has a higher confidence rating. The walk may still enter the flagged area. Check whether the distance and conditions work for the rider."
+                        : "The taxi heads toward the requested pin. The road may end before the requested pin."}
                   </p>
-                  {level === "red" && !useAlt && (
+                  {level === "red" && !useAlt && !blocked && (
                     <p className="rc-note">
                       A real operator would need to review this stop. The simulation only previews the choice.
                     </p>
                   )}
                   <dl>
                     {[
+                      ["Route", routeName(road, options.indexOf(road))],
                       ["Requested pin", coordLabel(requested)],
                       ["Road stop", coordLabel(road.dropoffPoint)],
                       ["Straight-line gap", distanceLabel(gapMeters(road.dropoffPoint, requested))],
@@ -828,35 +927,6 @@ export default function App() {
                   </dl>
                   {walk?.isEstimated && (
                     <p>Walking distance is a straight-line estimate. A pedestrian route is unavailable.</p>
-                  )}
-                  {options.length > 1 && (
-                    <>
-                      <h3>Driving options</h3>
-                      {options.map((r) => (
-                        <button
-                          className="rc-option"
-                          key={r.id}
-                          aria-pressed={r === road}
-                          onClick={() => setChoice(r.id)}
-                        >
-                          <span>
-                            {r.criteria
-                              .map((id) =>
-                                id === "safest"
-                                  ? "Highest confidence"
-                                  : id === "fastest"
-                                    ? "Fastest"
-                                    : "Shortest",
-                              )
-                              .join(" · ")}
-                          </span>
-                          <b>
-                            {r.estimatedMinutes} min · {r.distanceKm.toFixed(2)} km · {r.nearbyDangerZones}{" "}
-                            reports
-                          </b>
-                        </button>
-                      ))}
-                    </>
                   )}
                   {!!road.directions?.length && (
                     <details>
@@ -883,6 +953,12 @@ export default function App() {
               <p>
                 RoboCab is an AI ethics simulation in Ottawa. It compares a shorter walk with a stop outside an
                 area of uncertainty. All incident reports are fictional.
+              </p>
+              <h3>Compare drives</h3>
+              <p>
+                Choose a route at the bottom of the map. Solid blue marks the selected drive, lavender marks
+                alternatives and dashed red routes are blocked. Each road segment must clear the orange zones by
+                10 m. Walking routes are assessed separately.
               </p>
               <h3>Try a trip</h3>
               <p>

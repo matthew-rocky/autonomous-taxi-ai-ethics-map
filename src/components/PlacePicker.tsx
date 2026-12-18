@@ -16,6 +16,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { champlain, origin } from "@/lib/trip";
 import { DESTINATIONS } from "@/data/scenarios";
 import type { RoutePoint } from "@/types";
 import "./place-picker.css";
@@ -65,6 +66,11 @@ const presets: Place[] = DESTINATIONS.map(({ name, latitude, longitude, category
   detail: landmarks[name]?.[1] ?? category,
   icon: landmarks[name]?.[0] ?? MapPin,
 }));
+
+presets.unshift(
+  { point: champlain, detail: "Rockcliffe Park · Route comparison", icon: MapPin },
+  { point: origin, detail: "Vimy Place · Museum", icon: Landmark },
+);
 
 const searchCache = new Map<string, Place[]>();
 

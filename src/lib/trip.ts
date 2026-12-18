@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { createScenarios } from "@/data/scenarios";
-import { roads, walks } from "@/data/ottawaRoutes";
+import { roads as baseRoads, walks as baseWalks } from "@/data/ottawaRoutes";
+import { extraRoads, extraWalks, extraStops } from "@/data/ottawaAlternatives";
+import { measureZones } from "@/lib/avoidance";
 import { analyzeAllScenarios, buildRiskZones, evaluateLocation } from "@/lib/ethicsEngine";
 import {
   buildRoadRoutingResult,
   fetchRoadRouteOptions,
+  needsDetour,
   gapMeters,
   type RoadRoutingResult,
   type RoadOption,
@@ -12,12 +15,21 @@ import {
 import { buildWalk, estimateWalk, fetchWalk, type WalkLeg } from "@/lib/walk";
 import { incidentToReport, reportToIncident } from "@/lib/tripReports";
 import { reverseGeocodePoint } from "@/lib/reverseGeocoding";
-import type { Destination, GeoPoint, MapReport, RoutePoint, ScenarioAnalysis } from "@/types";
+import type { Destination, GeoPoint, MapReport, RiskZone, RoutePoint, ScenarioAnalysis } from "@/types";
+
+const roads = { ...baseRoads, ...extraStops };
+const walks = { ...baseWalks, ...extraWalks };
 
 export const origin: RoutePoint = {
   latitude: 45.416728,
   longitude: -75.716265,
   label: "Canadian War Museum",
+  source: "manual",
+};
+export const champlain: RoutePoint = {
+  latitude: roads.champlain.request[1],
+  longitude: roads.champlain.request[0],
+  label: "Champlain Avenue",
   source: "manual",
 };
 const titles = [
@@ -136,16 +148,18 @@ function savedKey(p: GeoPoint) {
     (k) => roads[k].request[0] === p.longitude && roads[k].request[1] === p.latitude,
   );
 }
-export function snapshot(from: RoutePoint, to: RoutePoint, reports: MapReport[]) {
-  const road = roads[savedKey(to) ?? ""];
+export function snapshot(from: RoutePoint, to: RoutePoint, reports: MapReport[], zones?: RiskZone[]) {
+  const key = savedKey(to) ?? "";
+  const road = roads[key];
   if (!road || gapMeters(from, origin) > 0.1) return null;
   return buildRoadRoutingResult(
-    road.paths.map((p) => ({
+    [...road.paths, ...(extraRoads[key] ?? [])].map((p) => ({
       routePath: decode(p.path).map(([longitude, latitude]) => ({ longitude, latitude })),
       durationSeconds: p.seconds,
       estimatedMinutes: Math.round(p.seconds / 60),
       distanceKm: p.meters / 1000,
       pickupStreet: "Vimy Place",
+      viaStreets: p.via,
       dropoffStreet: road.street,
       directions: p.via.map((title, i) => ({ title, detail: i ? "Continue via" : "Start on" })),
     })),
@@ -154,11 +168,13 @@ export function snapshot(from: RoutePoint, to: RoutePoint, reports: MapReport[])
     reports,
     "osrm-demo",
     "Saved OSRM route",
+    zones,
   );
 }
 
 const names: Record<string, string> = {
   arts: "National Arts Centre",
+  wellington: "Wellington Street at Lyon",
   bridge: "Mackenzie King Bridge access",
   canal: "Colonel By Drive",
   queen: "Albert Street at Metcalfe",
@@ -178,7 +194,7 @@ export function isImprovement(point: GeoPoint, s: ScenarioAnalysis) {
     proposed.incidentCount <= s.evaluation.incidentCount
   );
 }
-export function findAlternative(s: ScenarioAnalysis): RoutePoint | null {
+export function findAlternative(s: ScenarioAnalysis, from: RoutePoint = origin): RoutePoint | null {
   if (s.evaluation.label === "Normal") return null;
   const known = savedKey(s.destination);
   const choices = [...candidates, ...s.evaluation.saferDropoffs.map(asPoint)];
@@ -192,33 +208,58 @@ export function findAlternative(s: ScenarioAnalysis): RoutePoint | null {
     })
     .filter((c) => c.gap >= 40 && c.gap <= 900)
     .sort((a, b) => a.cost - b.cost);
-  return sorted.find((c) => isImprovement(c.point, s))?.point ?? null;
+  const eligible = sorted.filter(
+    (c) => isImprovement(c.point, s) && !measureZones([c.point], s.zones).zoneHits,
+  );
+  // A better-rated curb is only useful if the car can reach it. Prefer a
+  // verified road outside the zones over a nearer but inaccessible curb.
+  if (gapMeters(from, origin) < 0.1) {
+    const reports = s.scenario.incidents.map(incidentToReport);
+    const reachable = eligible.find((c) =>
+      snapshot(from, c.point, reports, s.zones)?.options.some((r) => !r.blocked),
+    );
+    if (reachable) return reachable.point;
+  }
+  return eligible[0]?.point ?? null;
 }
 
-export function useRoad(from: RoutePoint, to: RoutePoint | null, reports: MapReport[], retry: number) {
+export function useRoad(
+  from: RoutePoint,
+  to: RoutePoint | null,
+  reports: MapReport[],
+  retry: number,
+  zones: RiskZone[],
+) {
   const trip = useMemo(() => ({ from, to, reports, retry }), [from, to, reports, retry]);
-  const local = useMemo(() => (to ? snapshot(from, to, reports) : null), [from, to, reports]);
-  const [live, setLive] = useState<{ trip: typeof trip; result: RoadRoutingResult | null }>();
+  const local = useMemo(() => (to ? snapshot(from, to, reports, zones) : null), [from, to, reports, zones]);
+  const [live, setLive] = useState<{ trip: typeof trip; result: RoadRoutingResult | null; pending: boolean }>();
   const same = to && gapMeters(from, to) < 4;
+  const query = useMemo(
+    () =>
+      !!to &&
+      !same &&
+      (!local || (local.options.every((r) => r.blocked) && needsDetour(local, reports, zones))),
+    [local, reports, to, same, zones],
+  );
   useEffect(() => {
-    if (local || !to || same) return;
+    if (!query || !to) return;
     const c = new AbortController();
-    const finish = (result: RoadRoutingResult | null) => {
-      if (!c.signal.aborted) setLive({ trip, result });
+    const update = (result: RoadRoutingResult | null, pending: boolean) => {
+      if (!c.signal.aborted) setLive({ trip, result: result ?? local, pending });
     };
     const t = window.setTimeout(() => {
-      fetchRoadRouteOptions(from, to, reports, c.signal)
-        .then(finish)
-        .catch(() => finish(null));
-    }, 180);
+      fetchRoadRouteOptions(from, to, reports, c.signal, (partial) => update(partial, true), local, zones)
+        .then((result) => update(result, false))
+        .catch(() => update(local, false));
+    }, 200);
     return () => {
       clearTimeout(t);
       c.abort();
     };
-  }, [trip, local, from, to, reports, same]);
+  }, [trip, local, from, to, reports, query, zones]);
   return {
-    result: local ?? (live?.trip === trip ? live.result : null),
-    loading: !!to && !same && !local && live?.trip !== trip,
+    result: live?.trip === trip ? live.result : local,
+    loading: query && (live?.trip !== trip || live.pending),
     same,
   };
 }
